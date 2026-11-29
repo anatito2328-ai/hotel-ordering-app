@@ -32,14 +32,25 @@ interface Order {
   created_at: string;
 }
 
+interface WaiterCall {
+  id: string;
+  target_identifier: string;
+  call_type: "CALL_WAITER" | "REQUEST_BILL";
+  label: string;
+  status: "PENDING" | "RESOLVED";
+  created_at: string;
+}
+
 export default function WaiterPage() {
   const [waiters, setWaiters] = useState<WaiterItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [calls, setCalls] = useState<WaiterCall[]>([]);
   const [selectedWaiterId, setSelectedWaiterId] = useState<string>("");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [showDelivered, setShowDelivered] = useState(false);
 
   const prevReadyCount = useRef<number | null>(null);
+  const prevCallCount = useRef<number | null>(null);
 
   const playReadyAlert = () => {
     try {
@@ -48,7 +59,6 @@ export default function WaiterPage() {
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       const ctx = new AudioCtx();
-      // ሁለት ተከታታይ የማንቂያ ድምፅ (Ding-Ding)
       [0, 0.22].forEach((delay, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -62,17 +72,15 @@ export default function WaiterPage() {
         osc.stop(ctx.currentTime + delay + 0.35);
       });
     } catch {
-      // Browser autoplay restriction before user interaction
+      // ignore autoplay restriction
     }
   };
 
-  // ከዚህ በፊት የመረጠውን አስተናጋጅ ስም ማስታወስ
   useEffect(() => {
     const saved = localStorage.getItem("selectedWaiterId");
     if (saved) setSelectedWaiterId(saved);
   }, []);
 
-  // Waiters እና Orders በቀጥታ ከFirebase ማንበብ
   useEffect(() => {
     if (!db) return;
 
@@ -110,9 +118,26 @@ export default function WaiterPage() {
       }
     });
 
+    const unsubCalls = onValue(ref(db, "waiterCalls"), (snapshot) => {
+      const data = snapshot.val() as Record<string, Omit<WaiterCall, "id">> | null;
+      if (data) {
+        const list = Object.entries(data)
+          .map(([id, val]) => ({ id, ...val }))
+          .filter((c) => c.status === "PENDING")
+          .sort(
+            (a, b) =>
+              new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          );
+        setCalls(list);
+      } else {
+        setCalls([]);
+      }
+    });
+
     return () => {
       unsubWaiters();
       unsubOrders();
+      unsubCalls();
     };
   }, []);
 
@@ -120,6 +145,10 @@ export default function WaiterPage() {
 
   const myOrders = currentWaiter
     ? orders.filter((o) => currentWaiter.assigned.includes(o.target_identifier))
+    : [];
+
+  const myCalls = currentWaiter
+    ? calls.filter((c) => currentWaiter.assigned.includes(c.target_identifier))
     : [];
 
   const readyOrders = myOrders.filter((o) => o.order_status === "READY");
@@ -144,10 +173,26 @@ export default function WaiterPage() {
     prevReadyCount.current = readyOrders.length;
   }, [readyOrders.length, currentWaiter, soundEnabled]);
 
+  // አዲስ የደንበኛ ጥሪ ወይም የሂሳብ ጥያቄ ሲመጣ ድምፅ ማሰማት
+  useEffect(() => {
+    if (!currentWaiter) {
+      prevCallCount.current = null;
+      return;
+    }
+    if (
+      prevCallCount.current !== null &&
+      myCalls.length > prevCallCount.current &&
+      soundEnabled
+    ) {
+      playReadyAlert();
+    }
+    prevCallCount.current = myCalls.length;
+  }, [myCalls.length, currentWaiter, soundEnabled]);
+
   const handleSelectWaiter = (id: string) => {
     setSelectedWaiterId(id);
     localStorage.setItem("selectedWaiterId", id);
-    playReadyAlert(); // AudioContext እንዲከፈት
+    playReadyAlert();
   };
 
   const handleLogoutWaiter = () => {
@@ -162,7 +207,13 @@ export default function WaiterPage() {
     });
   };
 
-  // የአስተናጋጅ ስም መምረጫ ገጽ
+  const resolveCall = async (callId: string) => {
+    if (!db) return;
+    await update(ref(db, `waiterCalls/${callId}`), {
+      status: "RESOLVED",
+    });
+  };
+
   if (!currentWaiter) {
     return (
       <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
@@ -170,7 +221,7 @@ export default function WaiterPage() {
           <div className="text-center space-y-1">
             <h1 className="text-2xl font-bold text-amber-400">🧑‍🍳 የአስተናጋጆች ገጽ</h1>
             <p className="text-slate-400 text-sm">
-              ትዕዛዞችዎን ለመከታተል ስምዎን ከታች ይምረጡ
+              ትዕዛዞችዎን እና የደንበኛ ጥሪዎችን ለመከታተል ስምዎን ይምረጡ
             </p>
           </div>
 
@@ -217,7 +268,7 @@ export default function WaiterPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8">
+    <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8 pb-20">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
@@ -266,7 +317,61 @@ export default function WaiterPage() {
           </div>
         </div>
 
-        {/* Section 1: READY ORDERS (ከኩሽና መውሰድ ያለባቸው) */}
+        {/* Section 0: GUEST CALLS & BILL REQUESTS (አስቸኳይ የደንበኛ ጥሪዎች) */}
+        {myCalls.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-base font-black text-sky-400 flex items-center gap-2">
+              🚨 የደንበኛ ጥሪዎች እና ሂሳብ ({myCalls.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myCalls.map((call) => {
+                const isBill = call.call_type === "REQUEST_BILL";
+                return (
+                  <div
+                    key={call.id}
+                    className={`rounded-2xl border-2 p-4 flex items-center justify-between gap-3 shadow-lg ${
+                      isBill
+                        ? "bg-purple-950/40 border-purple-500"
+                        : "bg-sky-950/40 border-sky-500"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-lg font-black text-white">
+                        📍 {call.target_identifier}
+                      </p>
+                      <p
+                        className={`text-xs font-bold mt-0.5 ${
+                          isBill ? "text-purple-300" : "text-sky-300"
+                        }`}
+                      >
+                        {call.label}
+                      </p>
+                      <p className="text-[10px] text-slate-400 mt-1">
+                        🕒{" "}
+                        {new Date(call.created_at).toLocaleTimeString("am-ET", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => resolveCall(call.id)}
+                      className={`px-4 py-2.5 rounded-xl font-black text-xs cursor-pointer transition shrink-0 ${
+                        isBill
+                          ? "bg-purple-500 hover:bg-purple-400 text-slate-950"
+                          : "bg-sky-500 hover:bg-sky-400 text-slate-950"
+                      }`}
+                    >
+                      ✅ ተቀበልኩ
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Section 1: READY ORDERS */}
         <section className="space-y-3">
           <h2 className="text-base font-black text-emerald-400 flex items-center gap-2">
             🔔 ለመውሰድ ዝግጁ የሆኑ ምግቦች ({readyOrders.length})
@@ -327,7 +432,7 @@ export default function WaiterPage() {
           )}
         </section>
 
-        {/* Section 2: IN KITCHEN (በኩሽና እየተዘጋጁ ያሉ) */}
+        {/* Section 2: IN KITCHEN */}
         <section className="space-y-3">
           <h2 className="text-base font-bold text-amber-400">
             🍳 ኩሽና ውስጥ በመዘጋጀት ላይ ያሉ ({activeKitchenOrders.length})
