@@ -95,6 +95,7 @@ export default function AdminDashboard() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
+  const [activeAdminPin, setActiveAdminPin] = useState(ADMIN_PIN);
 
   const [activeTab, setActiveTab] = useState<
     "reports" | "menu" | "locations" | "waiters"
@@ -126,13 +127,24 @@ export default function AdminDashboard() {
   const [reportRange, setReportRange] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL">("TODAY");
   const [paymentFilter, setPaymentFilter] = useState<"UNPAID" | "PAID" | "ALL">("UNPAID");
   const [selectedMethods, setSelectedMethods] = useState<Record<string, string>>({});
-const [nowTs, setNowTs] = useState<number>(0);
+  const [nowTs, setNowTs] = useState<number>(0);
 
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // የባለቤት ፒን ከFirebase ማንበብ
+  useEffect(() => {
+    if (!db) return;
+    const unsub = onValue(ref(db, "settings/pins/admin"), (snapshot) => {
+      const val = snapshot.val();
+      if (val) setActiveAdminPin(String(val).trim());
+    });
+    return () => unsub();
+  }, []);
+
+  // የዛሬውን ሰዓት በClient ላይ ብቻ ማንበብ (ለNext.js Build)
   useEffect(() => {
     setNowTs(Date.now());
   }, [reportRange]);
-
-  const [statusMsg, setStatusMsg] = useState("");
 
   useEffect(() => {
     if (!isUnlocked || !db) return;
@@ -143,7 +155,6 @@ const [nowTs, setNowTs] = useState<number>(0);
         setMenuItems(Object.entries(data).map(([id, val]) => ({ id, ...val })));
       } else {
         setMenuItems([]);
-        const [nowTs, setNowTs] = useState<number>(0);
       }
     });
 
@@ -233,9 +244,10 @@ const [nowTs, setNowTs] = useState<number>(0);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput === ADMIN_PIN) {
+    if (pinInput.trim() === activeAdminPin) {
       setIsUnlocked(true);
       setPinError("");
+      setPinInput("");
     } else {
       setPinError("የገባው ፒን (PIN) ትክክል አይደለም!");
     }
@@ -421,7 +433,7 @@ const [nowTs, setNowTs] = useState<number>(0);
     showNotice("የክፍያ ሁኔታ ወደ ያልተከፈለ ተመልሷል።");
   };
 
- const rangedOrders = useMemo(() => {
+  const rangedOrders = useMemo(() => {
     if (reportRange === "ALL") return orders;
     if (!nowTs) return [];
 
@@ -555,7 +567,6 @@ const [nowTs, setNowTs] = useState<number>(0);
         .join(",");
     });
 
-    // UTF-8 BOM እንዲኖረው ማድረግ (Excel አማርኛውን በትክክል እንዲያነብ)
     const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -621,7 +632,13 @@ const [nowTs, setNowTs] = useState<number>(0);
               የሽያጭ ሪፖርት፣ ሂሳብ፣ ሜኑ፣ ክፍሎች እና የአስተናጋጅ ድልድል
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/admin1/security"
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium"
+            >
+              🔐 ፒን ቀይር
+            </Link>
             <Link
               href="/qr"
               className="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-sm font-medium"
@@ -696,7 +713,6 @@ const [nowTs, setNowTs] = useState<number>(0);
         {/* ==================== TAB 0: CASHIER & SALES REPORTS ==================== */}
         {activeTab === "reports" && (
           <div className="space-y-6">
-            {/* Date Range Filter & Export */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
               <div className="flex flex-wrap gap-2">
                 {[
@@ -849,7 +865,9 @@ const [nowTs, setNowTs] = useState<number>(0);
                                   : "bg-red-500/20 text-red-400"
                               }`}
                             >
-                              {isPaid ? `✅ ተከፍሏል (${order.payment_method || "Cash"})` : "⏳ ያልተከፈለ"}
+                              {isPaid
+                                ? `✅ ተከፍሏል (${order.payment_method || "Cash"})`
+                                : "⏳ ያልተከፈለ"}
                             </span>
                           </div>
 
@@ -913,7 +931,7 @@ const [nowTs, setNowTs] = useState<number>(0);
               )}
             </div>
 
-            {/* Analytics Breakdown: Top Items & Waiter Performance */}
+            {/* Analytics Breakdown */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                 <h3 className="font-bold text-amber-400">🔥 በብዛት የተሸጡ ምግቦች</h3>
