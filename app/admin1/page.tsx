@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { ref, push, set, remove, update, onValue } from "firebase/database";
 import { db } from "@/lib/firebase";
@@ -30,11 +30,42 @@ interface WaiterItem {
   assigned: string[];
 }
 
+interface OrderItem {
+  id: string;
+  name: string;
+  price: number;
+  qty: number;
+}
+
+interface OrderRecord {
+  id: string;
+  order_type?: string;
+  target_identifier: string;
+  customer_name: string;
+  phone?: string;
+  special_instructions?: string;
+  items?: OrderItem[];
+  total_amount: number;
+  order_status: string;
+  payment_status?: "PAID" | "UNPAID";
+  payment_method?: string;
+  paid_at?: string;
+  created_at: string;
+}
+
 const CATEGORIES = [
   "ቁርስ (Breakfast)",
   "ምሳ እና እራት (Main)",
   "መጠጦች (Drinks)",
   "ልዩ (Special)",
+];
+
+const PAYMENT_METHODS = [
+  "ጥሬ ገንዘብ (Cash)",
+  "ቴሌብር (Telebirr)",
+  "CBE Birr",
+  "ባንክ ዝውውር (Bank)",
+  "የክፍል ሂሳብ (Room Charge)",
 ];
 
 const compressImage = (file: File): Promise<string> => {
@@ -65,10 +96,13 @@ export default function AdminDashboard() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
 
-  const [activeTab, setActiveTab] = useState<"menu" | "locations" | "waiters">("menu");
+  const [activeTab, setActiveTab] = useState<
+    "reports" | "menu" | "locations" | "waiters"
+  >("reports");
 
   // Menu States
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
   const [itemName, setItemName] = useState("");
   const [itemPrice, setItemPrice] = useState("");
   const [itemCategory, setItemCategory] = useState(CATEGORIES[1]);
@@ -86,6 +120,12 @@ export default function AdminDashboard() {
   const [waiters, setWaiters] = useState<WaiterItem[]>([]);
   const [waiterName, setWaiterName] = useState("");
   const [waiterPhone, setWaiterPhone] = useState("");
+
+  // Orders & Reports States
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [reportRange, setReportRange] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL">("TODAY");
+  const [paymentFilter, setPaymentFilter] = useState<"UNPAID" | "PAID" | "ALL">("UNPAID");
+  const [selectedMethods, setSelectedMethods] = useState<Record<string, string>>({});
 
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -150,11 +190,33 @@ export default function AdminDashboard() {
       }
     });
 
+    const unsubOrders = onValue(ref(db, "orders"), (snapshot) => {
+      const data = snapshot.val() as Record<string, Omit<OrderRecord, "id">> | null;
+      if (data) {
+        const list = Object.entries(data)
+          .map(([id, val]) => ({
+            id,
+            ...val,
+            items: Array.isArray(val.items) ? val.items : [],
+            total_amount: Number(val.total_amount || 0),
+          }))
+          .sort(
+            (a, b) =>
+              new Date(b.created_at || 0).getTime() -
+              new Date(a.created_at || 0).getTime()
+          );
+        setOrders(list);
+      } else {
+        setOrders([]);
+      }
+    });
+
     return () => {
       unsubMenu();
       unsubRooms();
       unsubTables();
       unsubWaiters();
+      unsubOrders();
     };
   }, [isUnlocked]);
 
@@ -173,6 +235,7 @@ export default function AdminDashboard() {
     }
   };
 
+  // ==================== MENU HANDLERS (ADD & EDIT) ====================
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -187,25 +250,47 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleAddMenu = async (e: React.FormEvent) => {
+  const resetMenuForm = () => {
+    setEditingMenuId(null);
+    setItemName("");
+    setItemPrice("");
+    setItemCategory(CATEGORIES[1]);
+    setItemDesc("");
+    setItemImage("");
+  };
+
+  const startEditMenu = (item: MenuItem) => {
+    setEditingMenuId(item.id);
+    setItemName(item.name);
+    setItemPrice(String(item.price));
+    setItemCategory(CATEGORIES.includes(item.category) ? item.category : CATEGORIES[1]);
+    setItemDesc(item.description || "");
+    setItemImage(item.image || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleSaveMenu = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!db || !itemName.trim() || !itemPrice) return;
 
-    const newRef = push(ref(db, "menuItems"));
-    await set(newRef, {
+    const payload = {
       name: itemName.trim(),
       price: Number(itemPrice),
       category: itemCategory,
       description: itemDesc.trim(),
       image: itemImage.trim(),
-      available: true,
-    });
+    };
 
-    setItemName("");
-    setItemPrice("");
-    setItemDesc("");
-    setItemImage("");
-    showNotice("አዲሱ ምግብ ወደ ሜኑ ተጨምሯል!");
+    if (editingMenuId) {
+      await update(ref(db, `menuItems/${editingMenuId}`), payload);
+      showNotice(`"${payload.name}" በተሳካ ሁኔታ ተስተካክሏል!`);
+    } else {
+      const newRef = push(ref(db, "menuItems"));
+      await set(newRef, { ...payload, available: true });
+      showNotice(`"${payload.name}" ወደ ሜኑ ተጨምሯል!`);
+    }
+
+    resetMenuForm();
   };
 
   const toggleAvailability = async (item: MenuItem) => {
@@ -217,10 +302,12 @@ export default function AdminDashboard() {
 
   const deleteMenuItem = async (id: string) => {
     if (!db) return;
+    if (editingMenuId === id) resetMenuForm();
     await remove(ref(db, `menuItems/${id}`));
     showNotice("ምግቡ ከሜኑ ተሰርዟል።");
   };
 
+  // ==================== LOCATION HANDLERS ====================
   const handleAddLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!db || !locationNumber.trim()) return;
@@ -247,7 +334,7 @@ export default function AdminDashboard() {
     showNotice("ተሰርዟል።");
   };
 
-  // Waiter Handlers
+  // ==================== WAITER HANDLERS ====================
   const handleAddWaiter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!db || !waiterName.trim()) return;
@@ -273,11 +360,9 @@ export default function AdminDashboard() {
 
   const toggleAssignLocation = async (waiter: WaiterItem, locLabel: string) => {
     if (!db) return;
-
     const updates: Record<string, string[]> = {};
     const isCurrentlyAssigned = waiter.assigned.includes(locLabel);
 
-    // ሌላ አስተናጋጅ ላይ ተመድቦ ከነበረ በራሱ ከእሱ አንስቶ ለዚህኛው ይሰጣል
     if (!isCurrentlyAssigned) {
       waiters.forEach((other) => {
         if (other.id !== waiter.id && other.assigned.includes(locLabel)) {
@@ -305,7 +390,173 @@ export default function AdminDashboard() {
     return owner ? owner.name : null;
   };
 
-  // PIN Lock Screen
+  // ==================== PAYMENT & ANALYTICS HANDLERS ====================
+  const markOrderPaid = async (order: OrderRecord) => {
+    if (!db) return;
+    const defaultMethod =
+      order.order_type === "ROOM" ? PAYMENT_METHODS[4] : PAYMENT_METHODS[0];
+    const method = selectedMethods[order.id] || defaultMethod;
+
+    await update(ref(db, `orders/${order.id}`), {
+      payment_status: "PAID",
+      payment_method: method,
+      paid_at: new Date().toISOString(),
+    });
+    showNotice(`${order.target_identifier} (${order.total_amount} ብር) በ ${method} ተከፍሏል!`);
+  };
+
+  const markOrderUnpaid = async (orderId: string) => {
+    if (!db) return;
+    await update(ref(db, `orders/${orderId}`), {
+      payment_status: "UNPAID",
+      payment_method: "",
+      paid_at: "",
+    });
+    showNotice("የክፍያ ሁኔታ ወደ ያልተከፈለ ተመልሷል።");
+  };
+
+  const rangedOrders = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    return orders.filter((order) => {
+      if (reportRange === "ALL") return true;
+      const t = new Date(order.created_at || 0).getTime();
+      if (Number.isNaN(t)) return false;
+      if (reportRange === "TODAY") return t >= startOfToday;
+      if (reportRange === "WEEK") return t >= startOfWeek;
+      if (reportRange === "MONTH") return t >= startOfMonth;
+      return true;
+    });
+  }, [orders, reportRange]);
+
+  const analytics = useMemo(() => {
+    let paidRevenue = 0;
+    let unpaidAmount = 0;
+    let paidCount = 0;
+    let unpaidCount = 0;
+
+    const methodTotals: Record<string, number> = {};
+    const itemStats: Record<string, { name: string; qty: number; revenue: number }> = {};
+    const waiterStats: Record<string, { name: string; orders: number; revenue: number }> = {};
+
+    rangedOrders.forEach((order) => {
+      const isPaid = order.payment_status === "PAID";
+      const amount = Number(order.total_amount || 0);
+
+      if (isPaid) {
+        paidRevenue += amount;
+        paidCount += 1;
+        const method = order.payment_method || "ጥሬ ገንዘብ (Cash)";
+        methodTotals[method] = (methodTotals[method] || 0) + amount;
+      } else {
+        unpaidAmount += amount;
+        unpaidCount += 1;
+      }
+
+      (order.items || []).forEach((item) => {
+        const key = item.name || item.id;
+        if (!itemStats[key]) {
+          itemStats[key] = { name: key, qty: 0, revenue: 0 };
+        }
+        itemStats[key].qty += Number(item.qty || 0);
+        itemStats[key].revenue += Number(item.price || 0) * Number(item.qty || 0);
+      });
+
+      const assignedWaiter =
+        waiters.find((w) => w.assigned.includes(order.target_identifier))?.name ||
+        "ያልተመደበ (Unassigned)";
+      if (!waiterStats[assignedWaiter]) {
+        waiterStats[assignedWaiter] = { name: assignedWaiter, orders: 0, revenue: 0 };
+      }
+      waiterStats[assignedWaiter].orders += 1;
+      if (isPaid) {
+        waiterStats[assignedWaiter].revenue += amount;
+      }
+    });
+
+    const topItems = Object.values(itemStats)
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 6);
+
+    const waiterList = Object.values(waiterStats).sort((a, b) => b.revenue - a.revenue);
+
+    return {
+      paidRevenue,
+      unpaidAmount,
+      paidCount,
+      unpaidCount,
+      methodTotals,
+      topItems,
+      waiterList,
+    };
+  }, [rangedOrders, waiters]);
+
+  const filteredCashierOrders = useMemo(() => {
+    return rangedOrders.filter((o) => {
+      const isPaid = o.payment_status === "PAID";
+      if (paymentFilter === "UNPAID") return !isPaid;
+      if (paymentFilter === "PAID") return isPaid;
+      return true;
+    });
+  }, [rangedOrders, paymentFilter]);
+
+  const totalAllUnpaidCount = orders.filter((o) => o.payment_status !== "PAID").length;
+
+  const exportCSV = () => {
+    const headers = [
+      "ቀን/ሰዓት",
+      "ቦታ",
+      "የእንግዳ ስም",
+      "ስልክ",
+      "አስተናጋጅ",
+      "ምግቦች",
+      "ጠቅላላ ብር",
+      "የትዕዛዝ ሁኔታ",
+      "የክፍያ ሁኔታ",
+      "የክፍያ መንገድ",
+    ];
+
+    const rows = rangedOrders.map((o) => {
+      const waiterName = getOwnerWaiterName(o.target_identifier) || "ያልተመደበ";
+      const itemsText = (o.items || [])
+        .map((i) => `${i.qty}x ${i.name}`)
+        .join(" | ");
+      const dateStr = o.created_at
+        ? new Date(o.created_at).toLocaleString("en-GB")
+        : "";
+      return [
+        dateStr,
+        o.target_identifier,
+        o.customer_name,
+        o.phone || "",
+        waiterName,
+        itemsText,
+        String(o.total_amount),
+        o.order_status,
+        o.payment_status === "PAID" ? "PAID" : "UNPAID",
+        o.payment_method || "",
+      ]
+        .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
+        .join(",");
+    });
+
+    // UTF-8 BOM እንዲኖረው ማድረግ (Excel አማርኛውን በትክክል እንዲያነብ)
+    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hotel-sales-report-${reportRange.toLowerCase()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // ==================== PIN LOCK SCREEN ====================
   if (!isUnlocked) {
     return (
       <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
@@ -349,13 +600,13 @@ export default function AdminDashboard() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8">
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="max-w-5xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">⚙️ የሆቴል ባለቤት መቆጣጠሪያ</h1>
             <p className="text-slate-400 text-sm">
-              ሜኑ፣ ክፍሎች፣ ጠረጴዛዎች እና የአስተናጋጅ ድልድልን ያስተዳድሩ
+              የሽያጭ ሪፖርት፣ ሂሳብ፣ ሜኑ፣ ክፍሎች እና የአስተናጋጅ ድልድል
             </p>
           </div>
           <div className="flex gap-2">
@@ -382,7 +633,22 @@ export default function AdminDashboard() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="grid grid-cols-3 gap-2 md:gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
+          <button
+            onClick={() => setActiveTab("reports")}
+            className={`py-3 px-3 rounded-xl text-xs md:text-sm font-bold transition cursor-pointer ${
+              activeTab === "reports"
+                ? "bg-amber-500 text-slate-950"
+                : "bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800"
+            }`}
+          >
+            💰 ሂሳብ እና ሪፖርት{" "}
+            {totalAllUnpaidCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 bg-red-600 text-white rounded-full text-[10px]">
+                {totalAllUnpaidCount}
+              </span>
+            )}
+          </button>
           <button
             onClick={() => setActiveTab("menu")}
             className={`py-3 px-3 rounded-xl text-xs md:text-sm font-bold transition cursor-pointer ${
@@ -415,14 +681,305 @@ export default function AdminDashboard() {
           </button>
         </div>
 
-        {/* ==================== TAB 1: MENU MANAGEMENT ==================== */}
+        {/* ==================== TAB 0: CASHIER & SALES REPORTS ==================== */}
+        {activeTab === "reports" && (
+          <div className="space-y-6">
+            {/* Date Range Filter & Export */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { key: "TODAY", label: "ዛሬ (Today)" },
+                  { key: "WEEK", label: "ያለፉት 7 ቀናት" },
+                  { key: "MONTH", label: "ይህ ወር" },
+                  { key: "ALL", label: "ጠቅላላ (All)" },
+                ].map((r) => (
+                  <button
+                    key={r.key}
+                    onClick={() => setReportRange(r.key as typeof reportRange)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+                      reportRange === r.key
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={exportCSV}
+                disabled={rangedOrders.length === 0}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs rounded-xl cursor-pointer transition"
+              >
+                📥 Excel / CSV አውርድ
+              </button>
+            </div>
+
+            {/* KPI Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-4">
+                <p className="text-xs text-emerald-300">የተከፈለ ገቢ (Paid)</p>
+                <p className="text-2xl font-black text-emerald-400 mt-1">
+                  {analytics.paidRevenue.toLocaleString()} ብር
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {analytics.paidCount} የተከፈሉ ትዕዛዞች
+                </p>
+              </div>
+
+              <div className="bg-amber-950/40 border border-amber-500/40 rounded-2xl p-4">
+                <p className="text-xs text-amber-300">ያልተከፈለ ሂሳብ (Unpaid)</p>
+                <p className="text-2xl font-black text-amber-400 mt-1">
+                  {analytics.unpaidAmount.toLocaleString()} ብር
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {analytics.unpaidCount} ክፍያ የሚጠብቁ
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <p className="text-xs text-slate-400">ጠቅላላ ትዕዛዞች</p>
+                <p className="text-2xl font-black text-white mt-1">
+                  {rangedOrders.length}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  {(analytics.paidRevenue + analytics.unpaidAmount).toLocaleString()} ብር ጠቅላላ
+                </p>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <p className="text-xs text-slate-400">በክፍያ መንገድ (Paid)</p>
+                <div className="mt-1.5 space-y-1 text-[11px]">
+                  {Object.keys(analytics.methodTotals).length === 0 ? (
+                    <p className="text-slate-500">ገና ክፍያ የለም</p>
+                  ) : (
+                    Object.entries(analytics.methodTotals).map(([m, total]) => (
+                      <div key={m} className="flex justify-between gap-2">
+                        <span className="text-slate-300 truncate">{m.split(" ")[0]}</span>
+                        <span className="font-bold text-emerald-400">
+                          {total.toLocaleString()}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Cashier Order Settlement List */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-bold text-white">
+                  🧾 የትዕዛዞች ሂሳብ መዝጊያ (Cashier)
+                </h2>
+                <div className="flex gap-2">
+                  {[
+                    { key: "UNPAID", label: `ያልተከፈሉ (${analytics.unpaidCount})` },
+                    { key: "PAID", label: `የተከፈሉ (${analytics.paidCount})` },
+                    { key: "ALL", label: `ሁሉም (${rangedOrders.length})` },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      onClick={() => setPaymentFilter(f.key as typeof paymentFilter)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                        paymentFilter === f.key
+                          ? "bg-amber-500 text-slate-950"
+                          : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredCashierOrders.length === 0 ? (
+                <p className="text-slate-500 text-sm text-center py-6">
+                  በዚህ ምርጫ ውስጥ ምንም ትዕዛዝ የለም።
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {filteredCashierOrders.map((order) => {
+                    const isPaid = order.payment_status === "PAID";
+                    const waiterName = getOwnerWaiterName(order.target_identifier);
+                    const defaultMethod =
+                      order.order_type === "ROOM"
+                        ? PAYMENT_METHODS[4]
+                        : PAYMENT_METHODS[0];
+
+                    return (
+                      <div
+                        key={order.id}
+                        className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                          isPaid
+                            ? "bg-slate-950/60 border-emerald-900/60"
+                            : "bg-slate-950 border-amber-500/40"
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-white">
+                              {order.target_identifier}
+                            </span>
+                            <span className="text-xs text-slate-400">
+                              👤 {order.customer_name}
+                            </span>
+                            {waiterName && (
+                              <span className="text-[11px] bg-slate-800 text-amber-300 px-2 py-0.5 rounded-full">
+                                🧑‍🍳 {waiterName}
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isPaid
+                                  ? "bg-emerald-500/20 text-emerald-400"
+                                  : "bg-red-500/20 text-red-400"
+                              }`}
+                            >
+                              {isPaid ? `✅ ተከፍሏል (${order.payment_method || "Cash"})` : "⏳ ያልተከፈለ"}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-300">
+                            {(order.items || [])
+                              .map((i) => `${i.qty}x ${i.name}`)
+                              .join(" • ")}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            🕒{" "}
+                            {order.created_at
+                              ? new Date(order.created_at).toLocaleString("am-ET")
+                              : ""}{" "}
+                            • ሁኔታ: {order.order_status}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className="text-lg font-black text-amber-400 mr-2">
+                            {order.total_amount.toLocaleString()} ብር
+                          </span>
+
+                          {!isPaid ? (
+                            <>
+                              <select
+                                value={selectedMethods[order.id] || defaultMethod}
+                                onChange={(e) =>
+                                  setSelectedMethods((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value,
+                                  }))
+                                }
+                                className="px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-amber-400"
+                              >
+                                {PAYMENT_METHODS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={() => markOrderPaid(order)}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg cursor-pointer transition"
+                              >
+                                ✅ ክፍያ መዝግብ
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => markOrderUnpaid(order.id)}
+                              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg cursor-pointer"
+                            >
+                              ↩️ አንሳ (Undo)
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Analytics Breakdown: Top Items & Waiter Performance */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="font-bold text-amber-400">🔥 በብዛት የተሸጡ ምግቦች</h3>
+                {analytics.topItems.length === 0 ? (
+                  <p className="text-slate-500 text-xs">ገና የተመዘገበ ሽያጭ የለም።</p>
+                ) : (
+                  <div className="space-y-2">
+                    {analytics.topItems.map((item, idx) => (
+                      <div
+                        key={item.name}
+                        className="flex items-center justify-between bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs"
+                      >
+                        <span className="font-semibold text-slate-200">
+                          {idx + 1}. {item.name}{" "}
+                          <span className="text-slate-400">({item.qty}x)</span>
+                        </span>
+                        <span className="font-bold text-amber-400">
+                          {item.revenue.toLocaleString()} ብር
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="font-bold text-emerald-400">🧑‍🍳 የአስተናጋጆች ሽያጭ አፈጻጸም</h3>
+                {analytics.waiterList.length === 0 ? (
+                  <p className="text-slate-500 text-xs">ገና የተመዘገበ ሽያጭ የለም።</p>
+                ) : (
+                  <div className="space-y-2">
+                    {analytics.waiterList.map((w) => (
+                      <div
+                        key={w.name}
+                        className="flex items-center justify-between bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800 text-xs"
+                      >
+                        <span className="font-semibold text-slate-200">
+                          {w.name}{" "}
+                          <span className="text-slate-400">({w.orders} ትዕዛዝ)</span>
+                        </span>
+                        <span className="font-bold text-emerald-400">
+                          {w.revenue.toLocaleString()} ብር (Paid)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 1: MENU MANAGEMENT (WITH EDIT) ==================== */}
         {activeTab === "menu" && (
           <div className="space-y-6">
             <form
-              onSubmit={handleAddMenu}
-              className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
+              onSubmit={handleSaveMenu}
+              className={`bg-slate-900 border rounded-2xl p-6 space-y-4 ${
+                editingMenuId ? "border-amber-500" : "border-slate-800"
+              }`}
             >
-              <h2 className="text-lg font-bold text-white">+ አዲስ ምግብ ወይም መጠጥ ጨምር</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-white">
+                  {editingMenuId
+                    ? "✏️ ምግብ አስተካክል (Edit Menu Item)"
+                    : "+ አዲስ ምግብ ወይም መጠጥ ጨምር"}
+                </h2>
+                {editingMenuId && (
+                  <button
+                    type="button"
+                    onClick={resetMenuForm}
+                    className="text-xs px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg cursor-pointer"
+                  >
+                    ✕ ማስተካከሉን ሰርዝ
+                  </button>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <input
                   type="text"
@@ -504,13 +1061,28 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              <button
-                type="submit"
-                disabled={isUploadingImg}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-bold rounded-xl transition cursor-pointer"
-              >
-                ወደ ሜኑ መዝግብ
-              </button>
+              <div className="flex gap-3">
+                <button
+                  type="submit"
+                  disabled={isUploadingImg}
+                  className={`px-6 py-2.5 disabled:opacity-50 font-bold rounded-xl transition cursor-pointer ${
+                    editingMenuId
+                      ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                      : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                  }`}
+                >
+                  {editingMenuId ? "💾 ለውጡን አስቀምጥ (Save Changes)" : "ወደ ሜኑ መዝግብ"}
+                </button>
+                {editingMenuId && (
+                  <button
+                    type="button"
+                    onClick={resetMenuForm}
+                    className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 font-bold rounded-xl cursor-pointer"
+                  >
+                    ሰርዝ
+                  </button>
+                )}
+              </div>
             </form>
 
             <div className="space-y-3">
@@ -525,7 +1097,9 @@ export default function AdminDashboard() {
                     <div
                       key={item.id}
                       className={`p-4 rounded-xl border flex items-center justify-between gap-3 ${
-                        item.available
+                        editingMenuId === item.id
+                          ? "bg-amber-950/30 border-amber-500"
+                          : item.available
                           ? "bg-slate-900 border-slate-800"
                           : "bg-slate-900/50 border-red-900/50 opacity-70"
                       }`}
@@ -550,7 +1124,7 @@ export default function AdminDashboard() {
                           <p className="text-xs text-slate-400">{item.category}</p>
                         </div>
                       </div>
-                      <div className="flex flex-col gap-2 shrink-0">
+                      <div className="flex flex-col gap-1.5 shrink-0">
                         <button
                           onClick={() => toggleAvailability(item)}
                           className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
@@ -561,12 +1135,20 @@ export default function AdminDashboard() {
                         >
                           {item.available ? "አለ (Available)" : "አልቋል (Out)"}
                         </button>
-                        <button
-                          onClick={() => deleteMenuItem(item.id)}
-                          className="px-3 py-1 bg-slate-800 hover:bg-red-600 text-slate-300 hover:text-white rounded-lg text-xs cursor-pointer transition"
-                        >
-                          ሰርዝ
-                        </button>
+                        <div className="flex gap-1.5">
+                          <button
+                            onClick={() => startEditMenu(item)}
+                            className="flex-1 px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 rounded-lg text-xs font-bold cursor-pointer transition"
+                          >
+                            ✏️ አስተካክል
+                          </button>
+                          <button
+                            onClick={() => deleteMenuItem(item.id)}
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-red-600 text-slate-300 hover:text-white rounded-lg text-xs cursor-pointer transition"
+                          >
+                            ሰርዝ
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -717,7 +1299,8 @@ export default function AdminDashboard() {
 
             {allLocationLabels.length === 0 && (
               <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 text-xs text-amber-200">
-                💡 ለአስተናጋጆች ጠረጴዛ ወይም ክፍል ለመመደብ መጀመሪያ <strong>&quot;🛏️ ክፍል/ጠረጴዛ&quot;</strong> የሚለው ክፍል ገብተው ጠረጴዛዎችን እና ክፍሎችን ይመዝግቡ።
+                💡 ለአስተናጋጆች ጠረጴዛ ወይም ክፍል ለመመደብ መጀመሪያ{" "}
+                <strong>&quot;🛏️ ክፍል/ጠረጴዛ&quot;</strong> የሚለው ክፍል ገብተው ጠረጴዛዎችን እና ክፍሎችን ይመዝግቡ።
               </div>
             )}
 
