@@ -126,6 +126,11 @@ export default function AdminDashboard() {
   const [reportRange, setReportRange] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL">("TODAY");
   const [paymentFilter, setPaymentFilter] = useState<"UNPAID" | "PAID" | "ALL">("UNPAID");
   const [selectedMethods, setSelectedMethods] = useState<Record<string, string>>({});
+const [nowTs, setNowTs] = useState<number>(0);
+
+  useEffect(() => {
+    setNowTs(Date.now());
+  }, [reportRange]);
 
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -138,6 +143,7 @@ export default function AdminDashboard() {
         setMenuItems(Object.entries(data).map(([id, val]) => ({ id, ...val })));
       } else {
         setMenuItems([]);
+        const [nowTs, setNowTs] = useState<number>(0);
       }
     });
 
@@ -415,14 +421,20 @@ export default function AdminDashboard() {
     showNotice("የክፍያ ሁኔታ ወደ ያልተከፈለ ተመልሷል።");
   };
 
-  const rangedOrders = useMemo(() => {
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+ const rangedOrders = useMemo(() => {
+    if (reportRange === "ALL") return orders;
+    if (!nowTs) return [];
+
+    const now = new Date(nowTs);
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    ).getTime();
     const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
     return orders.filter((order) => {
-      if (reportRange === "ALL") return true;
       const t = new Date(order.created_at || 0).getTime();
       if (Number.isNaN(t)) return false;
       if (reportRange === "TODAY") return t >= startOfToday;
@@ -430,7 +442,7 @@ export default function AdminDashboard() {
       if (reportRange === "MONTH") return t >= startOfMonth;
       return true;
     });
-  }, [orders, reportRange]);
+  }, [orders, reportRange, nowTs]);
 
   const analytics = useMemo(() => {
     let paidRevenue = 0;
