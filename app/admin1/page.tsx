@@ -636,7 +636,13 @@ export default function AdminDashboard() {
             <Link
               href="/admin1/security"
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium"
+            > 
+            <Link
+              href="/admin1/branding"
+              className="px-4 py-2 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 rounded-lg text-sm font-bold transition"
             >
+              🏨 ስምና ሎጎ
+            </Link>
               🔐 ፒን ቀይር
             </Link>
             <Link

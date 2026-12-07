@@ -17,10 +17,21 @@ interface WaiterItem {
   assigned: string[];
 }
 
+interface BrandingSettings {
+  hotelNameAm: string;
+  hotelNameEn: string;
+  logo: string;
+}
+
 export default function QRGeneratorPage() {
   const [rooms, setRooms] = useState<LocationItem[]>([]);
   const [tables, setTables] = useState<LocationItem[]>([]);
   const [waiters, setWaiters] = useState<WaiterItem[]>([]);
+  const [branding, setBranding] = useState<BrandingSettings>({
+    hotelNameAm: "ግራንድ ሆቴል",
+    hotelNameEn: "Grand Hotel",
+    logo: "",
+  });
   const [loading, setLoading] = useState(true);
 
   const [baseUrl, setBaseUrl] = useState(
@@ -29,14 +40,12 @@ export default function QRGeneratorPage() {
   const [filter, setFilter] = useState<"ALL" | "TABLE" | "ROOM">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // ድረ-ገጹ የተከፈተበትን ትክክለኛ ሊንክ በራሱ ይወስዳል
   useEffect(() => {
     if (typeof window !== "undefined") {
       setBaseUrl(window.location.origin);
     }
   }, []);
 
-  // ክፍሎችን፣ ጠረጴዛዎችን እና አስተናጋጆችን በቀጥታ ከFirebase ማንበብ
   useEffect(() => {
     if (!db) {
       setLoading(false);
@@ -48,6 +57,17 @@ export default function QRGeneratorPage() {
     const checkDone = () => {
       if (roomsLoaded && tablesLoaded) setLoading(false);
     };
+
+    const unsubBrand = onValue(ref(db, "settings/branding"), (snapshot) => {
+      const data = snapshot.val() as Partial<BrandingSettings> | null;
+      if (data) {
+        setBranding((prev) => ({
+          hotelNameAm: data.hotelNameAm || prev.hotelNameAm,
+          hotelNameEn: data.hotelNameEn || prev.hotelNameEn,
+          logo: data.logo ?? prev.logo,
+        }));
+      }
+    });
 
     const unsubRooms = onValue(ref(db, "locations/rooms"), (snapshot) => {
       const data = snapshot.val() as Record<string, { number: string }> | null;
@@ -100,6 +120,7 @@ export default function QRGeneratorPage() {
     });
 
     return () => {
+      unsubBrand();
       unsubRooms();
       unsubTables();
       unsubWaiters();
@@ -156,7 +177,6 @@ export default function QRGeneratorPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8 print:bg-white print:text-black print:p-2">
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Header (ፕሪንት ሲደረግ ይደበቃል) */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 print:hidden">
           <div>
             <h1 className="text-2xl font-bold text-amber-400">
@@ -189,7 +209,6 @@ export default function QRGeneratorPage() {
           </div>
         </div>
 
-        {/* Base URL & Filter Controls (ፕሪንት ሲደረግ ይደበቃል) */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4 print:hidden">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
@@ -252,7 +271,6 @@ export default function QRGeneratorPage() {
           </div>
         </div>
 
-        {/* QR Cards Grid */}
         {loading ? (
           <div className="p-12 text-center text-slate-400 text-sm">
             ክፍሎችና ጠረጴዛዎች ከFirebase በመጫን ላይ ናቸው...
@@ -263,10 +281,6 @@ export default function QRGeneratorPage() {
             <h2 className="text-lg font-bold text-white">
               እስካሁን የተመዘገበ ጠረጴዛ ወይም ክፍል የለም
             </h2>
-            <p className="text-slate-400 text-xs max-w-md mx-auto">
-              መጀመሪያ ወደ የባለቤት ዳሽቦርድ (/admin1) ገብተው &quot;🛏️ ክፍል/ጠረጴዛ&quot;
-              የሚለው ክፍል ላይ ጠረጴዛዎችን እና ክፍሎችን ሲመዘግቡ፣ የእያንዳንዳቸው QR ኮድ እዚህ በራሱ ይወጣል።
-            </p>
             <Link
               href="/admin1"
               className="inline-block px-6 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl"
@@ -285,6 +299,7 @@ export default function QRGeneratorPage() {
               const qrUrl = buildQRImageUrl(targetUrl);
               const isRoom = item.type === "ROOM";
               const label = isRoom ? `ክፍል ${item.number}` : `ጠረጴዛ ${item.number}`;
+              const labelEn = isRoom ? `Room ${item.number}` : `Table ${item.number}`;
               const fileName = isRoom ? `Room-${item.number}-QR` : `Table-${item.number}-QR`;
               const waiterName = getAssignedWaiter(item);
 
@@ -293,10 +308,16 @@ export default function QRGeneratorPage() {
                   key={`${item.type}-${item.id}`}
                   className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col items-center text-center space-y-3 break-inside-avoid print:bg-white print:border-2 print:border-slate-400 print:text-black"
                 >
-                  {/* Card Header */}
-                  <div className="space-y-1">
+                  <div className="flex flex-col items-center space-y-1">
+                    {branding.logo && (
+                      <img
+                        src={branding.logo}
+                        alt={branding.hotelNameAm}
+                        className="w-12 h-12 object-contain bg-white rounded-xl p-1 mb-1 print:border print:border-slate-200"
+                      />
+                    )}
                     <p className="text-xs font-black tracking-wider text-amber-400 uppercase print:text-black">
-                      ግራንድ ሆቴል
+                      {branding.hotelNameAm} • {branding.hotelNameEn}
                     </p>
                     <h2 className="text-xl font-black text-white print:text-black">
                       {isRoom ? "🛏️ " : "🪑 "}
@@ -309,7 +330,6 @@ export default function QRGeneratorPage() {
                     </p>
                   </div>
 
-                  {/* QR Code Image */}
                   <div className="bg-white p-3 rounded-2xl shadow-md print:shadow-none print:border print:border-slate-300">
                     <img
                       src={qrUrl}
@@ -320,19 +340,16 @@ export default function QRGeneratorPage() {
                     />
                   </div>
 
-                  {/* Assigned Waiter Badge (ፕሪንት ሲደረግ ይደበቃል) */}
                   {waiterName && (
                     <span className="text-[11px] bg-slate-800 text-amber-300 px-3 py-1 rounded-full print:hidden">
                       🧑‍🍳 የተመደበ አስተናጋጅ: {waiterName}
                     </span>
                   )}
 
-                  {/* Printable Footer */}
                   <p className="text-[10px] text-slate-500 font-semibold print:text-black">
-                    Scan QR Code to Order • {label}
+                    Scan to Order • {labelEn}
                   </p>
 
-                  {/* Action Buttons (ፕሪንት ሲደረግ ይደበቃል) */}
                   <div className="flex gap-2 w-full pt-2 print:hidden">
                     <button
                       onClick={() => handleDownloadQR(qrUrl, fileName)}

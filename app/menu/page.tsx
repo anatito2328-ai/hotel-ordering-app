@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { ref, push, set, onValue } from "firebase/database";
 import { db } from "../../lib/firebase";
 
+type Lang = "am" | "en";
+
 interface MenuItem {
   id: string;
   name: string;
@@ -24,37 +26,219 @@ interface ActiveOrder {
   items?: { name: string; qty: number; price: number }[];
 }
 
+interface BrandingSettings {
+  hotelNameAm: string;
+  hotelNameEn: string;
+  logo: string;
+  wifiName: string;
+  wifiPassword: string;
+}
+
 const ROOM_SERVICES = [
-  { id: "bedsheet", label: "የአንሶላ ቅያሪ", icon: "🛏️", desc: "ንጹህ አንሶላ እና የትራስ ልብስ" },
-  { id: "towel", label: "ንጹህ ፎጣ", icon: "🧻", desc: "የመታጠቢያ እና የፊት ፎጣ" },
-  { id: "soap", label: "ሳሙና እና ሻምፑ", icon: "🧼", desc: "ሳሙና፣ ሻምፑ እና የጥርስ ብሩሽ" },
-  { id: "cleaning", label: "የክፍል ጽዳት", icon: "🧹", desc: "የጽዳት ሰራተኛ ወደ ክፍል እንዲመጣ" },
-  { id: "water", label: "የመጠጥ ውሃ", icon: "💧", desc: "ተጨማሪ የታሸገ ውሃ" },
-  { id: "blanket", label: "ተጨማሪ ብርድ ልብስ / ትራስ", icon: "🛋️", desc: "ተጨማሪ አልጋ ልብስ" },
-  { id: "maintenance", label: "የጥገና እርዳታ", icon: "🔧", desc: "መብራት፣ ቧንቧ፣ Wi-Fi ወይም TV" },
+  {
+    id: "bedsheet",
+    value: "የአንሶላ ቅያሪ",
+    am: "የአንሶላ ቅያሪ",
+    en: "Fresh Bedsheets",
+    descAm: "ንጹህ አንሶላ እና የትራስ ልብስ",
+    descEn: "Clean sheets & pillowcases",
+    icon: "🛏️",
+  },
+  {
+    id: "towel",
+    value: "ንጹህ ፎጣ",
+    am: "ንጹህ ፎጣ",
+    en: "Fresh Towels",
+    descAm: "የመታጠቢያ እና የፊት ፎጣ",
+    descEn: "Bath & hand towels",
+    icon: "🧻",
+  },
+  {
+    id: "soap",
+    value: "ሳሙና እና ሻምፑ",
+    am: "ሳሙና እና ሻምፑ",
+    en: "Soap & Toiletries",
+    descAm: "ሳሙና፣ ሻምፑ እና የጥርስ ብሩሽ",
+    descEn: "Soap, shampoo & dental kit",
+    icon: "🧼",
+  },
+  {
+    id: "cleaning",
+    value: "የክፍል ጽዳት",
+    am: "የክፍል ጽዳት",
+    en: "Room Cleaning",
+    descAm: "የጽዳት ሰራተኛ ወደ ክፍል እንዲመጣ",
+    descEn: "Request housekeeping service",
+    icon: "🧹",
+  },
+  {
+    id: "water",
+    value: "የመጠጥ ውሃ",
+    am: "የመጠጥ ውሃ",
+    en: "Bottled Water",
+    descAm: "ተጨማሪ የታሸገ ውሃ",
+    descEn: "Extra drinking water",
+    icon: "💧",
+  },
+  {
+    id: "blanket",
+    value: "ተጨማሪ ብርድ ልብስ / ትራስ",
+    am: "ተጨማሪ ብርድ ልብስ / ትራስ",
+    en: "Extra Blanket / Pillow",
+    descAm: "ተጨማሪ አልጋ ልብስ",
+    descEn: "Additional bedding",
+    icon: "🛋️",
+  },
+  {
+    id: "maintenance",
+    value: "የጥገና እርዳታ",
+    am: "የጥገና እርዳታ",
+    en: "Maintenance Help",
+    descAm: "መብራት፣ ቧንቧ፣ Wi-Fi ወይም TV",
+    descEn: "Lights, plumbing, Wi-Fi or TV",
+    icon: "🔧",
+  },
 ];
 
-const ORDER_STEPS: {
-  key: ActiveOrder["order_status"];
-  label: string;
-  icon: string;
-}[] = [
-  { key: "PENDING", label: "ደርሷል", icon: "⏳" },
-  { key: "PREPARING", label: "እየተሰራ", icon: "🔥" },
-  { key: "READY", label: "ዝግጁ ነው", icon: "🔔" },
-  { key: "DELIVERED", label: "ቀርቧል", icon: "✅" },
-];
+const TEXT = {
+  am: {
+    roomServiceSub: "የክፍል አገልግሎት",
+    tableServiceSub: "የጠረጴዛ አገልግሎት",
+    roomWord: "ክፍል",
+    tableWord: "ጠረጴዛ",
+    guest: "እንግዳ",
+    tabFood: "🍽️ ምግብ እና መጠጥ",
+    tabRoom: "🛏️ የክፍል አገልግሎት / ጽዳት",
+    callWaiter: "🔔 አስተናጋጅ ጥራ",
+    requestBill: "🧾 ሂሳብ አምጣ",
+    callWaiterSent: "ጥሪዎ ለአስተናጋጅ ተልኳል! በቅርቡ ይመጣሉ 🔔",
+    billSent: "የሂሳብ ጥያቄዎ ለአስተናጋጅ ተልኳል! 🧾",
+    liveTrackerTitle: "📍 የትዕዛዝዎ ቀጥታ ሁኔታ",
+    paidTag: "✅ ተከፍሏል",
+    close: "✕ ዝጋ",
+    stepPending: "ደርሷል",
+    stepPreparing: "እየተሰራ",
+    stepReady: "ዝግጁ ነው",
+    stepDelivered: "ቀርቧል",
+    msgPending: "⏳ ትዕዛዝዎ ኩሽና ደርሷል፤ በቅርቡ መዘጋጀት ይጀምራል።",
+    msgPreparing: "🔥 ሼፎቻችን ምግብዎን በማዘጋጀት ላይ ናቸው!",
+    msgReady: "🔔 ምግብዎ ዝግጁ ሆኗል! አስተናጋጅ በቅርቡ ይዞልዎት ይመጣል።",
+    msgDelivered: "✅ ምግብዎ ደርሷል! መልካም ምግብ ይሁንልዎት!",
+    askBillBtn: "🧾 ሂሳብ ለመክፈል አስተናጋጅ ጥራ",
+    allCategory: "ሁሉም",
+    loadingMenu: "ሜኑ በመጫን ላይ ነው...",
+    emptyMenuTitle: "በአሁኑ ሰዓት የተመዘገበ ምግብ የለም",
+    emptyMenuSub: "ባለቤቱ በ /admin1 በኩል ምግቦችን ሲጨምር እዚህ በቀጥታ ይታያሉ።",
+    birr: "ብር",
+    outOfStock: "አልቋል",
+    addBtn: "+ እዘዝ",
+    selectedItems: "ምግቦች ተመርጠዋል",
+    confirmOrderBtn: "ትዕዛዝ አረጋግጥ ➜",
+    roomReqSuccessTitle: "ጥያቄዎ ለክፍል አገልግሎት (Housekeeping) ተልኳል! ✅",
+    roomReqSuccessSub: "ሰራተኛችን በቅርቡ ወደ ክፍልዎ ይደርሳል።",
+    anotherReqBtn: "ሌላ ጥያቄ ላክ",
+    selectServiceTitle: "የሚፈልጉትን የክፍል አገልግሎት ይምረጡ",
+    selectServiceSub: "ከአንድ በላይ መምረጥ ይችላሉ (ለምሳሌ፡ ፎጣ እና ሳሙና)",
+    extraNoteLabel: "ተጨማሪ ማስታወሻ (አማራጭ)",
+    extraNotePlaceholder: "ለምሳሌ፡ 2 ፎጣ እና 1 ሳሙና ይላኩልኝ...",
+    sendingReq: "ጥያቄውን በመላክ ላይ...",
+    sendReqBtn: "ጥያቄ ላክ",
+    selectedWord: "የተመረጠ",
+    modalTitle: "መረጃዎን ያስገቡ",
+    locationLabel: "የትዕዛዝ ቦታ",
+    nameLabel: "ሙሉ ስም *",
+    namePlaceholder: "ምሳሌ፡ ዮሐንስ አበበ",
+    phoneLabel: "ስልክ ቁጥር *",
+    noteLabel: "ልዩ ማስታወሻ (አማራጭ)",
+    notePlaceholder: "ለምሳሌ፡ ቃሪያ እንዳይበዛበት",
+    cancel: "ሰርዝ",
+    sending: "እየላከ...",
+    submit: "አረጋግጥ",
+    wifiBtn: "📶 Wi-Fi",
+    wifiCopied: "የWi-Fi ፓስወርድ ኮፒ ተደርጓል!",
+    copyPassword: "📋 ፓስወርድ ኮፒ አድርግ",
+  },
+  en: {
+    roomServiceSub: "Room Service",
+    tableServiceSub: "Table Service",
+    roomWord: "Room",
+    tableWord: "Table",
+    guest: "Guest",
+    tabFood: "🍽️ Food & Drinks",
+    tabRoom: "🛏️ Housekeeping & Room",
+    callWaiter: "🔔 Call Waiter",
+    requestBill: "🧾 Request Bill",
+    callWaiterSent: "Waiter has been notified! Coming right over 🔔",
+    billSent: "Your bill request has been sent to your waiter! 🧾",
+    liveTrackerTitle: "📍 Live Order Status",
+    paidTag: "✅ Paid",
+    close: "✕ Close",
+    stepPending: "Received",
+    stepPreparing: "Cooking",
+    stepReady: "Ready",
+    stepDelivered: "Served",
+    msgPending: "⏳ Your order reached the kitchen and will start shortly.",
+    msgPreparing: "🔥 Our chefs are freshly preparing your meal!",
+    msgReady: "🔔 Your food is ready! Your waiter is bringing it now.",
+    msgDelivered: "✅ Order delivered! Enjoy your meal!",
+    askBillBtn: "🧾 Call Waiter for the Bill",
+    allCategory: "All",
+    loadingMenu: "Loading menu...",
+    emptyMenuTitle: "No menu items available yet",
+    emptyMenuSub: "Menu items added from /admin1 will appear here live.",
+    birr: "ETB",
+    outOfStock: "Sold Out",
+    addBtn: "+ Add",
+    selectedItems: "items selected",
+    confirmOrderBtn: "Review & Order ➜",
+    roomReqSuccessTitle: "Housekeeping request sent! ✅",
+    roomReqSuccessSub: "Our staff will arrive at your room shortly.",
+    anotherReqBtn: "Send Another Request",
+    selectServiceTitle: "Select Room Services Needed",
+    selectServiceSub: "You can select multiple items (e.g., towels & soap)",
+    extraNoteLabel: "Additional Note (Optional)",
+    extraNotePlaceholder: "e.g., Please bring 2 extra towels...",
+    sendingReq: "Sending request...",
+    sendReqBtn: "Send Request",
+    selectedWord: "selected",
+    modalTitle: "Confirm Your Details",
+    locationLabel: "Location",
+    nameLabel: "Full Name *",
+    namePlaceholder: "e.g., John Doe",
+    phoneLabel: "Phone Number *",
+    noteLabel: "Special Instructions (Optional)",
+    notePlaceholder: "e.g., Less spicy, no onions",
+    cancel: "Cancel",
+    sending: "Sending...",
+    submit: "Place Order",
+    wifiBtn: "📶 Wi-Fi",
+    wifiCopied: "Wi-Fi password copied!",
+    copyPassword: "📋 Copy Password",
+  },
+};
 
 function MenuContent() {
   const searchParams = useSearchParams();
+  const [lang, setLang] = useState<Lang>("am");
   const [source, setSource] = useState("ROOM");
   const [sourceId, setSourceId] = useState("");
   const [activeTab, setActiveTab] = useState<"FOOD" | "ROOM_SERVICE">("FOOD");
 
+  // Branding & Wi-Fi
+  const [branding, setBranding] = useState<BrandingSettings>({
+    hotelNameAm: "ግራንድ ሆቴል",
+    hotelNameEn: "Grand Hotel",
+    logo: "",
+    wifiName: "",
+    wifiPassword: "",
+  });
+  const [showWifi, setShowWifi] = useState(false);
+  const [wifiCopied, setWifiCopied] = useState(false);
+
   // Food Menu States
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState("ሁሉም");
+  const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [cart, setCart] = useState<{ [key: string]: number }>({});
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
@@ -76,6 +260,28 @@ function MenuContent() {
   const [isSendingService, setIsSendingService] = useState(false);
   const [serviceSuccess, setServiceSuccess] = useState(false);
 
+  const t = TEXT[lang];
+
+  // Saved language preference
+  useEffect(() => {
+    try {
+      const savedLang = localStorage.getItem("hotel_guest_lang");
+      if (savedLang === "en" || savedLang === "am") setLang(savedLang);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleLang = () => {
+    const next: Lang = lang === "am" ? "en" : "am";
+    setLang(next);
+    try {
+      localStorage.setItem("hotel_guest_lang", next);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     const s = searchParams.get("source");
     const id = searchParams.get("id");
@@ -84,7 +290,6 @@ function MenuContent() {
     setSource(normalizedSource);
     setSourceId(normalizedId);
 
-    // ቀድሞ የታዘዘ ትዕዛዝ ካለ ከስልኩ ማስታወሻ (localStorage) ማምጣት
     try {
       const savedOrderId = localStorage.getItem(
         `hotel_active_order_${normalizedSource}_${normalizedId}`
@@ -95,16 +300,28 @@ function MenuContent() {
     }
   }, [searchParams]);
 
-  // ሜኑውን በቀጥታ ከFirebase ማንበብ
+  // Branding + Menu from Firebase
   useEffect(() => {
     if (!db) {
       setLoadingMenu(false);
       return;
     }
 
-    const menuRef = ref(db, "menuItems");
-    const unsubscribe = onValue(
-      menuRef,
+    const unsubBrand = onValue(ref(db, "settings/branding"), (snapshot) => {
+      const data = snapshot.val() as Partial<BrandingSettings> | null;
+      if (data) {
+        setBranding((prev) => ({
+          hotelNameAm: data.hotelNameAm || prev.hotelNameAm,
+          hotelNameEn: data.hotelNameEn || prev.hotelNameEn,
+          logo: data.logo ?? prev.logo,
+          wifiName: data.wifiName ?? prev.wifiName,
+          wifiPassword: data.wifiPassword ?? prev.wifiPassword,
+        }));
+      }
+    });
+
+    const unsubMenu = onValue(
+      ref(db, "menuItems"),
       (snapshot) => {
         const data = snapshot.val() as Record<string, Omit<MenuItem, "id">> | null;
         if (data) {
@@ -122,18 +339,20 @@ function MenuContent() {
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      unsubBrand();
+      unsubMenu();
+    };
   }, []);
 
-  // የእንግዳውን ትዕዛዝ ሁኔታ በቀጥታ (Live) መከታተል
+  // Live Order Tracker subscription
   useEffect(() => {
     if (!db || !activeOrderId) {
       setActiveOrder(null);
       return;
     }
 
-    const orderRef = ref(db, `orders/${activeOrderId}`);
-    const unsub = onValue(orderRef, (snapshot) => {
+    const unsub = onValue(ref(db, `orders/${activeOrderId}`), (snapshot) => {
       const data = snapshot.val() as Omit<ActiveOrder, "id"> | null;
       if (data) {
         setActiveOrder({ id: activeOrderId, ...data });
@@ -146,18 +365,26 @@ function MenuContent() {
     return () => unsub();
   }, [activeOrderId]);
 
+  // ዳታቤዝ ውስጥ ለኩሽና እና ለአስተናጋጅ ድልድል ሁልጊዜ አንድ አይነት መለያ እንዲሆን
   const targetIdentifier =
     source === "ROOM"
       ? `ክፍል ${sourceId || "ያልተጠቀሰ"}`
       : `ጠረጴዛ ${sourceId || "ያልተጠቀሰ"}`;
 
+  const displayLocation =
+    source === "ROOM"
+      ? `${t.roomWord} ${sourceId || ""}`.trim()
+      : `${t.tableWord} ${sourceId || ""}`.trim();
+
+  const hotelTitle = lang === "en" ? branding.hotelNameEn : branding.hotelNameAm;
+
   const categories = [
-    "ሁሉም",
+    "ALL",
     ...Array.from(new Set(menuItems.map((item) => item.category).filter(Boolean))),
   ];
 
   const filteredMenu =
-    selectedCategory === "ሁሉም"
+    selectedCategory === "ALL"
       ? menuItems
       : menuItems.filter((item) => item.category === selectedCategory);
 
@@ -182,11 +409,19 @@ function MenuContent() {
 
   const handleOrder = async () => {
     if (!customerName.trim() || !phone.trim()) {
-      alert("እባክዎ ስም እና ስልክ ቁጥር ያስገቡ!");
+      alert(
+        lang === "en"
+          ? "Please enter your name and phone number!"
+          : "እባክዎ ስም እና ስልክ ቁጥር ያስገቡ!"
+      );
       return;
     }
     if (!db) {
-      alert("ከዳታቤዝ ጋር መገናኘት አልተቻለም፤ ገጹን አድሰው ይሞክሩ!");
+      alert(
+        lang === "en"
+          ? "Database connection unavailable. Please refresh."
+          : "ከዳታቤዝ ጋር መገናኘት አልተቻለም፤ ገጹን አድሰው ይሞክሩ!"
+      );
       return;
     }
 
@@ -199,7 +434,7 @@ function MenuContent() {
         const item = menuItems.find((m) => m.id === id);
         return {
           id,
-          name: item?.name || "ምግብ",
+          name: item?.name || "Item",
           price: Number(item?.price || 0),
           qty: cart[id],
         };
@@ -234,7 +469,11 @@ function MenuContent() {
       setNote("");
       setShowModal(false);
     } catch (e) {
-      alert("ትዕዛዙ አልተላከም፤ እባክዎ እንደገና ይሞክሩ!");
+      alert(
+        lang === "en"
+          ? "Could not send order. Please try again."
+          : "ትዕዛዙ አልተላከም፤ እባክዎ እንደገና ይሞክሩ!"
+      );
       console.error(e);
     } finally {
       setIsOrdering(false);
@@ -251,7 +490,6 @@ function MenuContent() {
     }
   };
 
-  // አስተናጋጅ ጥራ / ሂሳብ አምጣ መላኪያ
   const handleQuickWaiterCall = async (callType: "CALL_WAITER" | "REQUEST_BILL") => {
     if (!db || isCallingWaiter) return;
     setIsCallingWaiter(true);
@@ -273,35 +511,37 @@ function MenuContent() {
       });
 
       setCallFeedback(
-        callType === "REQUEST_BILL"
-          ? "የሂሳብ ጥያቄዎ ለአስተናጋጅ ተልኳል! 🧾"
-          : "ጥሪዎ ለአስተናጋጅ ተልኳል! በቅርቡ ይመጣሉ 🔔"
+        callType === "REQUEST_BILL" ? t.billSent : t.callWaiterSent
       );
       setTimeout(() => setCallFeedback(""), 5000);
     } catch (e) {
       console.error(e);
-      alert("ጥሪው አልተላከም፤ የFirebase Rules ላይ waiterCalls መፈቀዱን ያረጋግጡ!");
+      alert(
+        lang === "en"
+          ? "Could not send request. Please try again."
+          : "ጥሪው አልተላከም፤ እባክዎ እንደገና ይሞክሩ!"
+      );
     } finally {
       setTimeout(() => setIsCallingWaiter(false), 4000);
     }
   };
 
-  // Room Service Selection & Submit
-  const toggleService = (label: string) => {
+  const toggleService = (value: string) => {
     setSelectedServices((prev) =>
-      prev.includes(label) ? prev.filter((s) => s !== label) : [...prev, label]
+      prev.includes(value) ? prev.filter((s) => s !== value) : [...prev, value]
     );
   };
 
   const handleServiceRequest = async () => {
     if (selectedServices.length === 0 && !serviceNote.trim()) {
-      alert("እባክዎ ቢያንስ አንድ አገልግሎት ይምረጡ ወይም ማስታወሻ ይጻፉ!");
+      alert(
+        lang === "en"
+          ? "Please select at least one service or write a note!"
+          : "እባክዎ ቢያንስ አንድ አገልግሎት ይምረጡ ወይም ማስታወሻ ይጻፉ!"
+      );
       return;
     }
-    if (!db) {
-      alert("ከዳታቤዝ ጋር መገናኘት አልተቻለም፤ ገጹን አድሰው ይሞክሩ!");
-      return;
-    }
+    if (!db) return;
 
     setIsSendingService(true);
     try {
@@ -319,36 +559,111 @@ function MenuContent() {
       setSelectedServices([]);
       setServiceNote("");
     } catch (e) {
-      alert("ጥያቄው አልተላከም፤ እባክዎ እንደገና ይሞክሩ!");
+      alert(
+        lang === "en"
+          ? "Could not send request. Please try again."
+          : "ጥያቄው አልተላከም፤ እባክዎ እንደገና ይሞክሩ!"
+      );
       console.error(e);
     } finally {
       setIsSendingService(false);
     }
   };
 
+  const copyWifiPassword = async () => {
+    if (!branding.wifiPassword) return;
+    try {
+      await navigator.clipboard.writeText(branding.wifiPassword);
+      setWifiCopied(true);
+      setTimeout(() => setWifiCopied(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const orderSteps: {
+    key: ActiveOrder["order_status"];
+    label: string;
+    icon: string;
+  }[] = [
+    { key: "PENDING", label: t.stepPending, icon: "⏳" },
+    { key: "PREPARING", label: t.stepPreparing, icon: "🔥" },
+    { key: "READY", label: t.stepReady, icon: "🔔" },
+    { key: "DELIVERED", label: t.stepDelivered, icon: "✅" },
+  ];
+
   const currentStepIndex = activeOrder
-    ? ORDER_STEPS.findIndex((s) => s.key === activeOrder.order_status)
+    ? orderSteps.findIndex((s) => s.key === activeOrder.order_status)
     : -1;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-28">
-      {/* ራስጌ */}
+      {/* Header */}
       <header className="bg-slate-900 border-b border-slate-800 p-4 sticky top-0 z-50">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-lg font-black text-amber-500">ግራንድ ሆቴል</h1>
-            <p className="text-[11px] text-slate-400">
-              {source === "ROOM"
-                ? `የክፍል አገልግሎት (${sourceId ? `ክፍል ${sourceId}` : "ክፍል"})`
-                : `የጠረጴዛ አገልግሎት (${sourceId ? `ጠረጴዛ ${sourceId}` : "ጠረጴዛ"})`}
-            </p>
+        <div className="flex justify-between items-center gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {branding.logo && (
+              <img
+                src={branding.logo}
+                alt={hotelTitle}
+                className="w-10 h-10 object-contain bg-white rounded-xl p-1 shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <h1 className="text-base md:text-lg font-black text-amber-500 truncate">
+                {hotelTitle}
+              </h1>
+              <p className="text-[11px] text-slate-400 truncate">
+                {source === "ROOM" ? t.roomServiceSub : t.tableServiceSub} (
+                {displayLocation})
+              </p>
+            </div>
           </div>
-          <span className="text-xs bg-amber-500/20 text-amber-400 px-3 py-1 rounded-full border border-amber-500/30 font-bold">
-            {sourceId ? `#${sourceId}` : "እንግዳ"}
-          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {branding.wifiName && (
+              <button
+                onClick={() => setShowWifi(!showWifi)}
+                className="text-[11px] bg-sky-500/20 text-sky-300 px-2.5 py-1.5 rounded-full border border-sky-500/30 font-bold cursor-pointer"
+              >
+                {t.wifiBtn}
+              </button>
+            )}
+            <button
+              onClick={toggleLang}
+              className="text-[11px] bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1.5 rounded-full border border-slate-700 font-bold cursor-pointer"
+            >
+              {lang === "am" ? "🌐 EN" : "🌐 አማ"}
+            </button>
+            <span className="text-[11px] bg-amber-500/20 text-amber-400 px-2.5 py-1.5 rounded-full border border-amber-500/30 font-bold">
+              {sourceId ? `#${sourceId}` : t.guest}
+            </span>
+          </div>
         </div>
 
-        {/* ለክፍል እንግዶች፡ ምግብ vs የክፍል አገልግሎት */}
+        {/* Wi-Fi Info Box */}
+        {showWifi && branding.wifiName && (
+          <div className="mt-3 bg-slate-950 border border-sky-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <p className="text-sky-300 font-bold">📶 {branding.wifiName}</p>
+              {branding.wifiPassword && (
+                <p className="text-slate-300 mt-0.5">
+                  🔑 <span className="font-mono font-bold">{branding.wifiPassword}</span>
+                </p>
+              )}
+            </div>
+            {branding.wifiPassword && (
+              <button
+                onClick={copyWifiPassword}
+                className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-lg text-[11px] cursor-pointer"
+              >
+                {wifiCopied ? `✅ ${t.wifiCopied}` : t.copyPassword}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Room Tabs vs Table Quick Call Buttons */}
         {source === "ROOM" ? (
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
@@ -359,7 +674,7 @@ function MenuContent() {
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
-              🍽️ ምግብ እና መጠጥ
+              {t.tabFood}
             </button>
             <button
               onClick={() => setActiveTab("ROOM_SERVICE")}
@@ -369,31 +684,30 @@ function MenuContent() {
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
-              🛏️ የክፍል አገልግሎት / ጽዳት
+              {t.tabRoom}
             </button>
           </div>
         ) : (
-          /* ለጠረጴዛ እንግዶች፡ ፈጣን የአስተናጋጅ ጥሪ እና ሂሳብ መጠየቂያ */
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               onClick={() => handleQuickWaiterCall("CALL_WAITER")}
               disabled={isCallingWaiter}
               className="py-2.5 rounded-xl text-xs font-bold bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 disabled:opacity-50 transition cursor-pointer"
             >
-              🔔 አስተናጋጅ ጥራ
+              {t.callWaiter}
             </button>
             <button
               onClick={() => handleQuickWaiterCall("REQUEST_BILL")}
               disabled={isCallingWaiter}
               className="py-2.5 rounded-xl text-xs font-bold bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/40 disabled:opacity-50 transition cursor-pointer"
             >
-              🧾 ሂሳብ አምጣ
+              {t.requestBill}
             </button>
           </div>
         )}
       </header>
 
-      {/* የአስተናጋጅ ጥሪ ማረጋገጫ */}
+      {/* Waiter Call Confirmation */}
       {callFeedback && (
         <div className="mx-4 mt-4 bg-sky-500/20 border border-sky-500/40 px-4 py-3 rounded-2xl text-center text-xs font-bold text-sky-200">
           {callFeedback}
@@ -406,16 +720,16 @@ function MenuContent() {
           <div className="flex items-center justify-between gap-2">
             <div>
               <p className="text-xs font-black text-amber-400">
-                📍 የትዕዛዝዎ ቀጥታ ሁኔታ (Live Tracker)
+                {t.liveTrackerTitle}
               </p>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {activeOrder.target_identifier} •{" "}
+                {displayLocation} •{" "}
                 <span className="text-white font-bold">
-                  {Number(activeOrder.total_amount || 0).toLocaleString()} ብር
+                  {Number(activeOrder.total_amount || 0).toLocaleString()} {t.birr}
                 </span>
                 {activeOrder.payment_status === "PAID" && (
                   <span className="ml-2 text-emerald-400 font-bold">
-                    (✅ ተከፍሏል)
+                    ({t.paidTag})
                   </span>
                 )}
               </p>
@@ -425,14 +739,13 @@ function MenuContent() {
                 onClick={clearOrderTracker}
                 className="text-[11px] px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg cursor-pointer"
               >
-                ✕ ዝጋ
+                {t.close}
               </button>
             )}
           </div>
 
-          {/* 4-Step Progress Indicator */}
           <div className="grid grid-cols-4 gap-1.5 pt-1">
-            {ORDER_STEPS.map((step, idx) => {
+            {orderSteps.map((step, idx) => {
               const isCompleted = currentStepIndex >= idx;
               const isCurrent = currentStepIndex === idx;
               return (
@@ -453,16 +766,11 @@ function MenuContent() {
             })}
           </div>
 
-          {/* Live Status Message */}
           <p className="text-xs text-center text-slate-300 bg-slate-950 rounded-xl py-2 px-3">
-            {activeOrder.order_status === "PENDING" &&
-              "⏳ ትዕዛዝዎ ኩሽና ደርሷል፤ በቅርቡ መዘጋጀት ይጀምራል።"}
-            {activeOrder.order_status === "PREPARING" &&
-              "🔥 ሼፎቻችን ምግብዎን በማዘጋጀት ላይ ናቸው!"}
-            {activeOrder.order_status === "READY" &&
-              "🔔 ምግብዎ ዝግጁ ሆኗል! አስተናጋጅ በቅርቡ ይዞልዎት ይመጣል።"}
-            {activeOrder.order_status === "DELIVERED" &&
-              "✅ ምግብዎ ደርሷል! መልካም ምግብ ይሁንልዎት!"}
+            {activeOrder.order_status === "PENDING" && t.msgPending}
+            {activeOrder.order_status === "PREPARING" && t.msgPreparing}
+            {activeOrder.order_status === "READY" && t.msgReady}
+            {activeOrder.order_status === "DELIVERED" && t.msgDelivered}
           </p>
 
           {activeOrder.order_status === "DELIVERED" &&
@@ -472,13 +780,13 @@ function MenuContent() {
                 disabled={isCallingWaiter}
                 className="w-full py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl cursor-pointer transition"
               >
-                🧾 ሂሳብ ለመክፈል አስተናጋጅ ጥራ
+                {t.askBillBtn}
               </button>
             )}
         </div>
       )}
 
-      {/* ==================== ክፍል 1፡ ምግብ እና መጠጥ ==================== */}
+      {/* ==================== FOOD MENU ==================== */}
       {activeTab === "FOOD" && (
         <>
           {!loadingMenu && menuItems.length > 0 && (
@@ -493,7 +801,7 @@ function MenuContent() {
                       : "bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800"
                   }`}
                 >
-                  {cat}
+                  {cat === "ALL" ? t.allCategory : cat}
                 </button>
               ))}
             </div>
@@ -501,17 +809,13 @@ function MenuContent() {
 
           {loadingMenu ? (
             <div className="p-10 text-center text-slate-400 text-sm">
-              ሜኑ በመጫን ላይ ነው...
+              {t.loadingMenu}
             </div>
           ) : filteredMenu.length === 0 ? (
             <div className="m-4 p-8 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-2">
               <p className="text-2xl">🍽️</p>
-              <p className="text-slate-300 font-bold text-sm">
-                በአሁኑ ሰዓት የተመዘገበ ምግብ የለም
-              </p>
-              <p className="text-slate-500 text-xs">
-                ባለቤቱ በ /admin1 በኩል ምግቦችን ሲጨምር እዚህ በቀጥታ ይታያሉ።
-              </p>
+              <p className="text-slate-300 font-bold text-sm">{t.emptyMenuTitle}</p>
+              <p className="text-slate-500 text-xs">{t.emptyMenuSub}</p>
             </div>
           ) : (
             <div className="p-4 grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -538,7 +842,7 @@ function MenuContent() {
                       )}
                       {!isAvailable && (
                         <span className="absolute top-2 right-2 bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">
-                          አልቋል
+                          {t.outOfStock}
                         </span>
                       )}
                     </div>
@@ -552,7 +856,7 @@ function MenuContent() {
                           </p>
                         )}
                         <p className="text-amber-500 font-black text-sm mt-1">
-                          {item.price} ብር
+                          {item.price} {t.birr}
                         </p>
                       </div>
 
@@ -562,7 +866,7 @@ function MenuContent() {
                             disabled
                             className="w-full py-1.5 bg-slate-800 text-slate-500 border border-slate-700 rounded-xl text-xs font-bold cursor-not-allowed"
                           >
-                            አልቋል
+                            {t.outOfStock}
                           </button>
                         ) : cart[item.id] ? (
                           <div className="flex items-center justify-between bg-slate-800 rounded-xl p-1">
@@ -587,7 +891,7 @@ function MenuContent() {
                             onClick={() => addToCart(item.id)}
                             className="w-full py-1.5 bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-400 border border-amber-500/30 rounded-xl text-xs font-bold transition cursor-pointer"
                           >
-                            + እዘዝ
+                            {t.addBtn}
                           </button>
                         )}
                       </div>
@@ -602,60 +906,56 @@ function MenuContent() {
             <div className="fixed bottom-0 left-0 right-0 p-4 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex justify-between items-center z-40">
               <div>
                 <p className="text-[11px] text-slate-400">
-                  {totalItems} ምግቦች ተመርጠዋል
+                  {totalItems} {t.selectedItems}
                 </p>
                 <p className="text-base font-black text-amber-500">
-                  {totalPrice} ብር
+                  {totalPrice.toLocaleString()} {t.birr}
                 </p>
               </div>
               <button
                 onClick={() => setShowModal(true)}
                 className="bg-amber-500 text-slate-950 font-black text-xs px-5 py-3 rounded-xl shadow-lg shadow-amber-500/20 cursor-pointer"
               >
-                ትዕዛዝ አረጋግጥ ➜
+                {t.confirmOrderBtn}
               </button>
             </div>
           )}
         </>
       )}
 
-      {/* ==================== ክፍል 2፡ የክፍል አገልግሎት / ጽዳት ==================== */}
+      {/* ==================== ROOM SERVICE / HOUSEKEEPING ==================== */}
       {activeTab === "ROOM_SERVICE" && source === "ROOM" && (
         <div className="p-4 max-w-xl mx-auto space-y-4">
           {serviceSuccess && (
             <div className="bg-emerald-500/20 border border-emerald-500/40 p-4 rounded-2xl text-center">
               <p className="text-emerald-400 font-black text-sm">
-                ጥያቄዎ ለክፍል አገልግሎት (Housekeeping) ተልኳል! ✅
+                {t.roomReqSuccessTitle}
               </p>
-              <p className="text-xs text-slate-300 mt-1">
-                ሰራተኛችን በቅርቡ ወደ ክፍል {sourceId || ""} ይደርሳል።
-              </p>
+              <p className="text-xs text-slate-300 mt-1">{t.roomReqSuccessSub}</p>
               <button
                 onClick={() => setServiceSuccess(false)}
                 className="mt-3 text-xs bg-emerald-500 text-slate-950 px-3 py-1.5 rounded-lg font-bold cursor-pointer"
               >
-                ሌላ ጥያቄ ላክ
+                {t.anotherReqBtn}
               </button>
             </div>
           )}
 
           <div className="space-y-1">
             <h2 className="text-base font-bold text-emerald-400">
-              የሚፈልጉትን የክፍል አገልግሎት ይምረጡ
+              {t.selectServiceTitle}
             </h2>
-            <p className="text-xs text-slate-400">
-              ከአንድ በላይ መምረጥ ይችላሉ (ለምሳሌ፡ ፎጣ እና ሳሙና)
-            </p>
+            <p className="text-xs text-slate-400">{t.selectServiceSub}</p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             {ROOM_SERVICES.map((srv) => {
-              const isSelected = selectedServices.includes(srv.label);
+              const isSelected = selectedServices.includes(srv.value);
               return (
                 <button
                   key={srv.id}
                   type="button"
-                  onClick={() => toggleService(srv.label)}
+                  onClick={() => toggleService(srv.value)}
                   className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
                     isSelected
                       ? "bg-emerald-500/20 border-emerald-500 text-white shadow-md shadow-emerald-500/10"
@@ -674,8 +974,12 @@ function MenuContent() {
                       {isSelected ? "✓" : ""}
                     </span>
                   </div>
-                  <p className="font-bold text-xs mt-2">{srv.label}</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">{srv.desc}</p>
+                  <p className="font-bold text-xs mt-2">
+                    {lang === "en" ? srv.en : srv.am}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {lang === "en" ? srv.descEn : srv.descAm}
+                  </p>
                 </button>
               );
             })}
@@ -683,13 +987,13 @@ function MenuContent() {
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
             <label className="text-xs font-semibold text-slate-300">
-              ተጨማሪ ማስታወሻ (አማራጭ)
+              {t.extraNoteLabel}
             </label>
             <textarea
               rows={2}
               value={serviceNote}
               onChange={(e) => setServiceNote(e.target.value)}
-              placeholder="ለምሳሌ፡ 2 ፎጣ እና 1 ትልቅ ሳሙና ይላኩልኝ..."
+              placeholder={t.extraNotePlaceholder}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-100 outline-none focus:border-emerald-500"
             />
           </div>
@@ -700,44 +1004,46 @@ function MenuContent() {
             className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-sm rounded-xl transition cursor-pointer shadow-lg shadow-emerald-500/20"
           >
             {isSendingService
-              ? "ጥያቄውን በመላክ ላይ..."
-              : `ጥያቄ ላክ (${selectedServices.length} የተመረጠ)`}
+              ? t.sendingReq
+              : `${t.sendReqBtn} (${selectedServices.length} ${t.selectedWord})`}
           </button>
         </div>
       )}
 
-      {/* የምግብ ማዘዣ ፎርም (Modal) */}
+      {/* Order Confirmation Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 w-full max-w-sm">
             <h2 className="text-base font-black text-amber-500 mb-4">
-              መረጃዎን ያስገቡ
+              {t.modalTitle}
             </h2>
 
             <div className="space-y-3">
               <div>
-                <label className="text-[11px] text-slate-400">የትዕዛዝ ቦታ</label>
+                <label className="text-[11px] text-slate-400">
+                  {t.locationLabel}
+                </label>
                 <input
                   type="text"
                   disabled
-                  value={targetIdentifier}
+                  value={displayLocation}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-400 mt-1"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400">ሙሉ ስም *</label>
+                <label className="text-[11px] text-slate-400">{t.nameLabel}</label>
                 <input
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="ምሳሌ፡ ዮሐንስ አበበ"
+                  placeholder={t.namePlaceholder}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 mt-1 outline-none focus:border-amber-500"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400">ስልክ ቁጥር *</label>
+                <label className="text-[11px] text-slate-400">{t.phoneLabel}</label>
                 <input
                   type="tel"
                   value={phone}
@@ -748,14 +1054,12 @@ function MenuContent() {
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400">
-                  ልዩ ማስታወሻ (አማራጭ)
-                </label>
+                <label className="text-[11px] text-slate-400">{t.noteLabel}</label>
                 <input
                   type="text"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="ለምሳሌ፡ ቃሪያ እንዳይበዛበት"
+                  placeholder={t.notePlaceholder}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-100 mt-1 outline-none focus:border-amber-500"
                 />
               </div>
@@ -766,14 +1070,14 @@ function MenuContent() {
                 onClick={() => setShowModal(false)}
                 className="flex-1 bg-slate-800 text-slate-300 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
               >
-                ሰርዝ
+                {t.cancel}
               </button>
               <button
                 onClick={handleOrder}
                 disabled={isOrdering}
                 className="flex-1 bg-amber-500 text-slate-950 py-2.5 rounded-xl text-xs font-black cursor-pointer"
               >
-                {isOrdering ? "እየላከ..." : "አረጋግጥ"}
+                {isOrdering ? t.sending : t.submit}
               </button>
             </div>
           </div>
@@ -787,7 +1091,7 @@ export default function MenuPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-slate-400 text-center">እየጫነ ነው...</div>
+        <div className="p-6 text-slate-400 text-center">Loading...</div>
       }
     >
       <MenuContent />

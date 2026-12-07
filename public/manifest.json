@@ -1,0 +1,16 @@
+{
+  "name": "Digital Hotel Operations System",
+  "short_name": "Hotel App",
+  "description": "Digital Hotel Menu, Kitchen KDS, Housekeeping & Waiter Operations",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#f59e0b",
+  "icons": [
+    {
+      "src": "/next.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
