@@ -138,7 +138,7 @@ export default function PinGuard({
       <button
         onClick={handleLock}
         title="ገጹን ቆልፍ (Lock Screen)"
-        className="fixed bottom-4 right-4 z-50 px-3 py-2 bg-slate-900/90 hover:bg-red-600 text-slate-300 hover:text-white border border-slate-700 rounded-full text-xs font-bold shadow-lg backdrop-blur cursor-pointer transition"
+        className="fixed bottom-4 left-4 z-50 px-3 py-2 bg-slate-900/90 hover:bg-red-600 text-slate-300 hover:text-white border border-slate-700 rounded-full text-xs font-bold shadow-lg backdrop-blur cursor-pointer transition"
       >
         🔒 ቆልፍ
       </button>

@@ -610,7 +610,7 @@ function MenuContent() {
     : -1;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-28">
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-44">
       {/* Header */}
       <header className="bg-slate-900 border-b border-slate-800 p-4 sticky top-0 z-50">
         <div className="flex justify-between items-center gap-2">
@@ -958,7 +958,7 @@ function MenuContent() {
           )}
 
           {totalItems > 0 && (
-            <div className="fixed bottom-0 left-0 right-0 p-4 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex justify-between items-center z-40">
+            <div className="fixed bottom-[72px] left-3 right-3 max-w-2xl mx-auto p-3.5 bg-slate-900/95 backdrop-blur border border-amber-500/40 rounded-2xl shadow-2xl shadow-black/70 flex justify-between items-center z-40">
               <div>
                 <p className="text-[11px] text-slate-400">
                   {totalItems} {t.selectedItems}
