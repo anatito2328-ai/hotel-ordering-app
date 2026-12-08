@@ -3,9 +3,8 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { ref, push, set, remove, update, onValue } from "firebase/database";
-import { db } from "@/lib/firebase";
-
-const ADMIN_PIN = "1234";
+import { db } from "../../lib/firebase";
+import PinGuard from "../../components/PinGuard";
 
 interface MenuItem {
   id: string;
@@ -50,6 +49,7 @@ interface OrderRecord {
   payment_status?: "PAID" | "UNPAID";
   payment_method?: string;
   paid_at?: string;
+  cancelled_at?: string;
   created_at: string;
 }
 
@@ -91,12 +91,7 @@ const compressImage = (file: File): Promise<string> => {
   });
 };
 
-export default function AdminDashboard() {
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [pinInput, setPinInput] = useState("");
-  const [pinError, setPinError] = useState("");
-  const [activeAdminPin, setActiveAdminPin] = useState(ADMIN_PIN);
-
+function AdminDashboardContent() {
   const [activeTab, setActiveTab] = useState<
     "reports" | "menu" | "locations" | "waiters"
   >("reports");
@@ -125,29 +120,20 @@ export default function AdminDashboard() {
   // Orders & Reports States
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [reportRange, setReportRange] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL">("TODAY");
-  const [paymentFilter, setPaymentFilter] = useState<"UNPAID" | "PAID" | "ALL">("UNPAID");
+  const [paymentFilter, setPaymentFilter] = useState<
+    "UNPAID" | "PAID" | "CANCELLED" | "ALL"
+  >("UNPAID");
   const [selectedMethods, setSelectedMethods] = useState<Record<string, string>>({});
   const [nowTs, setNowTs] = useState<number>(0);
 
   const [statusMsg, setStatusMsg] = useState("");
 
-  // የባለቤት ፒን ከFirebase ማንበብ
-  useEffect(() => {
-    if (!db) return;
-    const unsub = onValue(ref(db, "settings/pins/admin"), (snapshot) => {
-      const val = snapshot.val();
-      if (val) setActiveAdminPin(String(val).trim());
-    });
-    return () => unsub();
-  }, []);
-
-  // የዛሬውን ሰዓት በClient ላይ ብቻ ማንበብ (ለNext.js Build)
   useEffect(() => {
     setNowTs(Date.now());
   }, [reportRange]);
 
   useEffect(() => {
-    if (!isUnlocked || !db) return;
+    if (!db) return;
 
     const unsubMenu = onValue(ref(db, "menuItems"), (snapshot) => {
       const data = snapshot.val() as Record<string, Omit<MenuItem, "id">> | null;
@@ -235,22 +221,11 @@ export default function AdminDashboard() {
       unsubWaiters();
       unsubOrders();
     };
-  }, [isUnlocked]);
+  }, []);
 
   const showNotice = (msg: string) => {
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(""), 3000);
-  };
-
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (pinInput.trim() === activeAdminPin) {
-      setIsUnlocked(true);
-      setPinError("");
-      setPinInput("");
-    } else {
-      setPinError("የገባው ፒን (PIN) ትክክል አይደለም!");
-    }
   };
 
   // ==================== MENU HANDLERS (ADD & EDIT) ====================
@@ -408,7 +383,7 @@ export default function AdminDashboard() {
     return owner ? owner.name : null;
   };
 
-  // ==================== PAYMENT & ANALYTICS HANDLERS ====================
+  // ==================== PAYMENT, CANCEL & ANALYTICS HANDLERS ====================
   const markOrderPaid = async (order: OrderRecord) => {
     if (!db) return;
     const defaultMethod =
@@ -431,6 +406,44 @@ export default function AdminDashboard() {
       paid_at: "",
     });
     showNotice("የክፍያ ሁኔታ ወደ ያልተከፈለ ተመልሷል።");
+  };
+
+  const cancelOrder = async (order: OrderRecord) => {
+    if (!db) return;
+    const confirmed = window.confirm(
+      `የ ${order.target_identifier} (${order.total_amount.toLocaleString()} ብር) ትዕዛዝ በእርግጥ ይሰረዝ?`
+    );
+    if (!confirmed) return;
+
+    await update(ref(db, `orders/${order.id}`), {
+      order_status: "CANCELLED",
+      payment_status: "UNPAID",
+      payment_method: "",
+      paid_at: "",
+      cancelled_at: new Date().toISOString(),
+    });
+    showNotice(`${order.target_identifier} ትዕዛዝ ተሰርዟል (Cancelled)።`);
+  };
+
+  const restoreOrder = async (order: OrderRecord) => {
+    if (!db) return;
+    await update(ref(db, `orders/${order.id}`), {
+      order_status: "PENDING",
+      payment_status: "UNPAID",
+      cancelled_at: "",
+    });
+    showNotice(`${order.target_identifier} ትዕዛዝ ወደ ነበረበት ተመልሷል።`);
+  };
+
+  const deleteOrderPermanently = async (order: OrderRecord) => {
+    if (!db) return;
+    const confirmed = window.confirm(
+      `ይህ የተሰረዘ ትዕዛዝ (${order.target_identifier}) ከዳታቤዝ ሙሉ በሙሉ ይጥፋ?`
+    );
+    if (!confirmed) return;
+
+    await remove(ref(db, `orders/${order.id}`));
+    showNotice("ትዕዛዙ ከዳታቤዝ ሙሉ በሙሉ ጠፍቷል።");
   };
 
   const rangedOrders = useMemo(() => {
@@ -461,12 +474,20 @@ export default function AdminDashboard() {
     let unpaidAmount = 0;
     let paidCount = 0;
     let unpaidCount = 0;
+    let cancelledCount = 0;
+    let activeOrderCount = 0;
 
     const methodTotals: Record<string, number> = {};
     const itemStats: Record<string, { name: string; qty: number; revenue: number }> = {};
     const waiterStats: Record<string, { name: string; orders: number; revenue: number }> = {};
 
     rangedOrders.forEach((order) => {
+      if (order.order_status === "CANCELLED") {
+        cancelledCount += 1;
+        return;
+      }
+
+      activeOrderCount += 1;
       const isPaid = order.payment_status === "PAID";
       const amount = Number(order.total_amount || 0);
 
@@ -512,6 +533,8 @@ export default function AdminDashboard() {
       unpaidAmount,
       paidCount,
       unpaidCount,
+      cancelledCount,
+      activeOrderCount,
       methodTotals,
       topItems,
       waiterList,
@@ -520,14 +543,18 @@ export default function AdminDashboard() {
 
   const filteredCashierOrders = useMemo(() => {
     return rangedOrders.filter((o) => {
-      const isPaid = o.payment_status === "PAID";
-      if (paymentFilter === "UNPAID") return !isPaid;
+      const isCancelled = o.order_status === "CANCELLED";
+      const isPaid = o.payment_status === "PAID" && !isCancelled;
+      if (paymentFilter === "CANCELLED") return isCancelled;
+      if (paymentFilter === "UNPAID") return !isPaid && !isCancelled;
       if (paymentFilter === "PAID") return isPaid;
       return true;
     });
   }, [rangedOrders, paymentFilter]);
 
-  const totalAllUnpaidCount = orders.filter((o) => o.payment_status !== "PAID").length;
+  const totalAllUnpaidCount = orders.filter(
+    (o) => o.payment_status !== "PAID" && o.order_status !== "CANCELLED"
+  ).length;
 
   const exportCSV = () => {
     const headers = [
@@ -544,6 +571,7 @@ export default function AdminDashboard() {
     ];
 
     const rows = rangedOrders.map((o) => {
+      const isCancelled = o.order_status === "CANCELLED";
       const waiterName = getOwnerWaiterName(o.target_identifier) || "ያልተመደበ";
       const itemsText = (o.items || [])
         .map((i) => `${i.qty}x ${i.name}`)
@@ -558,9 +586,9 @@ export default function AdminDashboard() {
         o.phone || "",
         waiterName,
         itemsText,
-        String(o.total_amount),
+        isCancelled ? "0" : String(o.total_amount),
         o.order_status,
-        o.payment_status === "PAID" ? "PAID" : "UNPAID",
+        isCancelled ? "CANCELLED" : o.payment_status === "PAID" ? "PAID" : "UNPAID",
         o.payment_method || "",
       ]
         .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
@@ -579,50 +607,8 @@ export default function AdminDashboard() {
     URL.revokeObjectURL(url);
   };
 
-  // ==================== PIN LOCK SCREEN ====================
-  if (!isUnlocked) {
-    return (
-      <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
-        <form
-          onSubmit={handleLogin}
-          className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 space-y-5 shadow-xl"
-        >
-          <div className="text-center space-y-1">
-            <h1 className="text-2xl font-bold text-amber-400">🔐 የባለቤት መግቢያ</h1>
-            <p className="text-slate-400 text-sm">Admin Dashboard PIN ያስገቡ</p>
-          </div>
-
-          <input
-            type="password"
-            inputMode="numeric"
-            value={pinInput}
-            onChange={(e) => setPinInput(e.target.value)}
-            placeholder="PIN (ለምሳሌ፡ 1234)"
-            className="w-full px-4 py-3 bg-slate-950 border border-slate-700 rounded-xl text-center text-xl tracking-widest focus:outline-none focus:border-amber-400"
-          />
-
-          {pinError && <p className="text-red-400 text-sm text-center">{pinError}</p>}
-
-          <button
-            type="submit"
-            className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl transition cursor-pointer"
-          >
-            ግባ (Unlock)
-          </button>
-
-          <Link
-            href="/"
-            className="block text-center text-sm text-slate-400 hover:text-white pt-2"
-          >
-            ← ወደ ዋናው ገጽ ተመለስ
-          </Link>
-        </form>
-      </main>
-    );
-  }
-
   return (
-    <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8">
+    <main className="min-h-screen bg-slate-950 text-white p-4 md:p-8 pb-20">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -634,15 +620,15 @@ export default function AdminDashboard() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
-              href="/admin1/security"
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium"
-            > 
-            <Link
               href="/admin1/branding"
               className="px-4 py-2 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 rounded-lg text-sm font-bold transition"
             >
               🏨 ስምና ሎጎ
             </Link>
+            <Link
+              href="/admin1/security"
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium"
+            >
               🔐 ፒን ቀይር
             </Link>
             <Link
@@ -773,12 +759,14 @@ export default function AdminDashboard() {
               </div>
 
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                <p className="text-xs text-slate-400">ጠቅላላ ትዕዛዞች</p>
+                <p className="text-xs text-slate-400">ትክክለኛ ትዕዛዞች</p>
                 <p className="text-2xl font-black text-white mt-1">
-                  {rangedOrders.length}
+                  {analytics.activeOrderCount}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  {(analytics.paidRevenue + analytics.unpaidAmount).toLocaleString()} ብር ጠቅላላ
+                  {analytics.cancelledCount > 0
+                    ? `${analytics.cancelledCount} የተሰረዙ ትዕዛዞች`
+                    : `${(analytics.paidRevenue + analytics.unpaidAmount).toLocaleString()} ብር ጠቅላላ`}
                 </p>
               </div>
 
@@ -807,10 +795,11 @@ export default function AdminDashboard() {
                 <h2 className="text-lg font-bold text-white">
                   🧾 የትዕዛዞች ሂሳብ መዝጊያ (Cashier)
                 </h2>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {[
                     { key: "UNPAID", label: `ያልተከፈሉ (${analytics.unpaidCount})` },
                     { key: "PAID", label: `የተከፈሉ (${analytics.paidCount})` },
+                    { key: "CANCELLED", label: `የተሰረዙ (${analytics.cancelledCount})` },
                     { key: "ALL", label: `ሁሉም (${rangedOrders.length})` },
                   ].map((f) => (
                     <button
@@ -818,7 +807,9 @@ export default function AdminDashboard() {
                       onClick={() => setPaymentFilter(f.key as typeof paymentFilter)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
                         paymentFilter === f.key
-                          ? "bg-amber-500 text-slate-950"
+                          ? f.key === "CANCELLED"
+                            ? "bg-red-600 text-white"
+                            : "bg-amber-500 text-slate-950"
                           : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                       }`}
                     >
@@ -835,7 +826,8 @@ export default function AdminDashboard() {
               ) : (
                 <div className="space-y-3">
                   {filteredCashierOrders.map((order) => {
-                    const isPaid = order.payment_status === "PAID";
+                    const isCancelled = order.order_status === "CANCELLED";
+                    const isPaid = order.payment_status === "PAID" && !isCancelled;
                     const waiterName = getOwnerWaiterName(order.target_identifier);
                     const defaultMethod =
                       order.order_type === "ROOM"
@@ -846,14 +838,20 @@ export default function AdminDashboard() {
                       <div
                         key={order.id}
                         className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-                          isPaid
+                          isCancelled
+                            ? "bg-red-950/20 border-red-900/60 opacity-80"
+                            : isPaid
                             ? "bg-slate-950/60 border-emerald-900/60"
                             : "bg-slate-950 border-amber-500/40"
                         }`}
                       >
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-black text-white">
+                            <span
+                              className={`font-black ${
+                                isCancelled ? "line-through text-slate-400" : "text-white"
+                              }`}
+                            >
                               {order.target_identifier}
                             </span>
                             <span className="text-xs text-slate-400">
@@ -866,18 +864,26 @@ export default function AdminDashboard() {
                             )}
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                isPaid
+                                isCancelled
+                                  ? "bg-red-600/30 text-red-300"
+                                  : isPaid
                                   ? "bg-emerald-500/20 text-emerald-400"
-                                  : "bg-red-500/20 text-red-400"
+                                  : "bg-amber-500/20 text-amber-300"
                               }`}
                             >
-                              {isPaid
+                              {isCancelled
+                                ? "❌ ተሰርዟል (Cancelled)"
+                                : isPaid
                                 ? `✅ ተከፍሏል (${order.payment_method || "Cash"})`
                                 : "⏳ ያልተከፈለ"}
                             </span>
                           </div>
 
-                          <p className="text-xs text-slate-300">
+                          <p
+                            className={`text-xs ${
+                              isCancelled ? "line-through text-slate-500" : "text-slate-300"
+                            }`}
+                          >
                             {(order.items || [])
                               .map((i) => `${i.qty}x ${i.name}`)
                               .join(" • ")}
@@ -892,11 +898,32 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <span className="text-lg font-black text-amber-400 mr-2">
+                          <span
+                            className={`text-lg font-black mr-2 ${
+                              isCancelled
+                                ? "line-through text-slate-500"
+                                : "text-amber-400"
+                            }`}
+                          >
                             {order.total_amount.toLocaleString()} ብር
                           </span>
 
-                          {!isPaid ? (
+                          {isCancelled ? (
+                            <>
+                              <button
+                                onClick={() => restoreOrder(order)}
+                                className="px-3 py-1.5 bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white text-xs font-bold rounded-lg cursor-pointer transition"
+                              >
+                                ↩️ መልስ (Restore)
+                              </button>
+                              <button
+                                onClick={() => deleteOrderPermanently(order)}
+                                className="px-3 py-1.5 bg-red-950 hover:bg-red-600 text-red-300 hover:text-white text-xs font-bold rounded-lg cursor-pointer transition"
+                              >
+                                🗑️ አጥፋ
+                              </button>
+                            </>
+                          ) : !isPaid ? (
                             <>
                               <select
                                 value={selectedMethods[order.id] || defaultMethod}
@@ -919,6 +946,12 @@ export default function AdminDashboard() {
                                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg cursor-pointer transition"
                               >
                                 ✅ ክፍያ መዝግብ
+                              </button>
+                              <button
+                                onClick={() => cancelOrder(order)}
+                                className="px-3 py-2 bg-red-950 hover:bg-red-600 text-red-300 hover:text-white font-bold text-xs rounded-lg cursor-pointer transition"
+                              >
+                                ❌ ሰርዝ
                               </button>
                             </>
                           ) : (
@@ -1412,5 +1445,18 @@ export default function AdminDashboard() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function AdminDashboard() {
+  return (
+    <PinGuard
+      role="admin"
+      title="🔐 የባለቤት መግቢያ"
+      subtitle="Admin Dashboard PIN ያስገቡ (ነባሪ፡ 1234)"
+      defaultPin="1234"
+    >
+      <AdminDashboardContent />
+    </PinGuard>
   );
 }

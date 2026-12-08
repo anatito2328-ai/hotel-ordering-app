@@ -21,7 +21,7 @@ interface ActiveOrder {
   id: string;
   target_identifier: string;
   total_amount: number;
-  order_status: "PENDING" | "PREPARING" | "READY" | "DELIVERED";
+  order_status: "PENDING" | "PREPARING" | "READY" | "DELIVERED"| "CANCELLED";
   payment_status?: "PAID" | "UNPAID";
   items?: { name: string; qty: number; price: number }[];
 }
@@ -125,6 +125,9 @@ const TEXT = {
     msgReady: "🔔 ምግብዎ ዝግጁ ሆኗል! አስተናጋጅ በቅርቡ ይዞልዎት ይመጣል።",
     msgDelivered: "✅ ምግብዎ ደርሷል! መልካም ምግብ ይሁንልዎት!",
     askBillBtn: "🧾 ሂሳብ ለመክፈል አስተናጋጅ ጥራ",
+    searchPlaceholder: "🔍 ምግብ ወይም መጠጥ ፈልግ (ለምሳሌ፡ ጥብስ፣ ቡና)...",
+    noSearchResult: "በዚህ ስም የተገኘ ምግብ የለም",
+    clearSearch: "ፍለጋውን አጥፋ",
     allCategory: "ሁሉም",
     loadingMenu: "ሜኑ በመጫን ላይ ነው...",
     emptyMenuTitle: "በአሁኑ ሰዓት የተመዘገበ ምግብ የለም",
@@ -182,6 +185,9 @@ const TEXT = {
     msgReady: "🔔 Your food is ready! Your waiter is bringing it now.",
     msgDelivered: "✅ Order delivered! Enjoy your meal!",
     askBillBtn: "🧾 Call Waiter for the Bill",
+    searchPlaceholder: "🔍 Search food or drinks (e.g. Tibs, Coffee)...",
+    noSearchResult: "No matching items found",
+    clearSearch: "Clear search",
     allCategory: "All",
     loadingMenu: "Loading menu...",
     emptyMenuTitle: "No menu items available yet",
@@ -239,6 +245,7 @@ function MenuContent() {
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState<{ [key: string]: number }>({});
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
@@ -262,7 +269,6 @@ function MenuContent() {
 
   const t = TEXT[lang];
 
-  // Saved language preference
   useEffect(() => {
     try {
       const savedLang = localStorage.getItem("hotel_guest_lang");
@@ -365,7 +371,6 @@ function MenuContent() {
     return () => unsub();
   }, [activeOrderId]);
 
-  // ዳታቤዝ ውስጥ ለኩሽና እና ለአስተናጋጅ ድልድል ሁልጊዜ አንድ አይነት መለያ እንዲሆን
   const targetIdentifier =
     source === "ROOM"
       ? `ክፍል ${sourceId || "ያልተጠቀሰ"}`
@@ -383,10 +388,18 @@ function MenuContent() {
     ...Array.from(new Set(menuItems.map((item) => item.category).filter(Boolean))),
   ];
 
-  const filteredMenu =
-    selectedCategory === "ALL"
-      ? menuItems
-      : menuItems.filter((item) => item.category === selectedCategory);
+  const filteredMenu = menuItems.filter((item) => {
+    const matchesCategory =
+      selectedCategory === "ALL" || item.category === selectedCategory;
+    if (!matchesCategory) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    return (
+      item.name.toLowerCase().includes(q) ||
+      (item.description || "").toLowerCase().includes(q) ||
+      (item.category || "").toLowerCase().includes(q)
+    );
+  });
 
   const addToCart = (id: string) => {
     setCart((prev) => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
@@ -734,7 +747,8 @@ function MenuContent() {
                 )}
               </p>
             </div>
-            {activeOrder.order_status === "DELIVERED" && (
+            {(activeOrder.order_status === "DELIVERED" ||
+              activeOrder.order_status === "CANCELLED") && (
               <button
                 onClick={clearOrderTracker}
                 className="text-[11px] px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg cursor-pointer"
@@ -770,7 +784,11 @@ function MenuContent() {
             {activeOrder.order_status === "PENDING" && t.msgPending}
             {activeOrder.order_status === "PREPARING" && t.msgPreparing}
             {activeOrder.order_status === "READY" && t.msgReady}
-            {activeOrder.order_status === "DELIVERED" && t.msgDelivered}
+            {activeOrder.order_status === "DELIVERED" && t.msgDelivered} 
+            {activeOrder.order_status === "CANCELLED" &&
+             (lang === "en"
+               ? "❌ This order was cancelled."
+               : "❌ ይህ ትዕዛዝ ተሰርዟል።")}
           </p>
 
           {activeOrder.order_status === "DELIVERED" &&
@@ -789,21 +807,44 @@ function MenuContent() {
       {/* ==================== FOOD MENU ==================== */}
       {activeTab === "FOOD" && (
         <>
+          {/* Search Bar & Category Chips */}
           {!loadingMenu && menuItems.length > 0 && (
-            <div className="px-4 pt-3 flex gap-2 overflow-x-auto pb-1">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                    selectedCategory === cat
-                      ? "bg-amber-500 text-slate-950"
-                      : "bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800"
-                  }`}
-                >
-                  {cat === "ALL" ? t.allCategory : cat}
-                </button>
-              ))}
+            <div className="px-4 pt-3 space-y-2.5">
+              <div className="relative">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  className="w-full px-4 py-2.5 pr-9 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center justify-center cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                      selectedCategory === cat
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800"
+                    }`}
+                  >
+                    {cat === "ALL" ? t.allCategory : cat}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -811,11 +852,25 @@ function MenuContent() {
             <div className="p-10 text-center text-slate-400 text-sm">
               {t.loadingMenu}
             </div>
-          ) : filteredMenu.length === 0 ? (
+          ) : menuItems.length === 0 ? (
             <div className="m-4 p-8 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-2">
               <p className="text-2xl">🍽️</p>
               <p className="text-slate-300 font-bold text-sm">{t.emptyMenuTitle}</p>
               <p className="text-slate-500 text-xs">{t.emptyMenuSub}</p>
+            </div>
+          ) : filteredMenu.length === 0 ? (
+            <div className="m-4 p-8 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3">
+              <p className="text-2xl">🔍</p>
+              <p className="text-slate-300 font-bold text-sm">{t.noSearchResult}</p>
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  setSelectedCategory("ALL");
+                }}
+                className="px-4 py-2 bg-amber-500 text-slate-950 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                {t.clearSearch}
+              </button>
             </div>
           ) : (
             <div className="p-4 grid grid-cols-2 md:grid-cols-3 gap-3">
